@@ -1,0 +1,26 @@
+# Film Damage
+
+Makes clean footage look like a worn film print: vertical scratches, dust and hairs, flicker and gate weave.
+Everything random comes from the seed, the frame number and the position, so any frame renders the same, in any
+order, whole or in tiles.
+
+- `damage-core`: the picture maths. No plugin code, no `unsafe`, no dependencies.
+- `damage-test`: runs it on PNG files, to judge the look without a host.
+- `damage-ofx` (to come): the OpenFX filter.
+
+Licence: MIT OR Apache-2.0. MLT's `oldfilm` module and frei0r were looked at for the look only; no code was taken.
+
+```sh
+cargo test --release
+# input: one PNG, or a folder of PNGs played in a loop
+cargo run --release -p damage-test -- anim ../ai-key/test-data/clip clip.png 72 preset=old   # animated PNG, 24 a second
+cargo run --release -p damage-test -- sheet picture.png sheet.png 8 dust.amount=20           # 8 frames side by side
+cargo run --release -p damage-test -- seq picture.png frames 48 shrink=2                      # one PNG per frame, half size
+cargo run --release -p damage-test -- time picture.png 20
+```
+
+Run `damage-test` with no arguments for every setting name. Presets: `light`, `default`, `old`, `none`.
+Sizes are in pixels of the full-size picture (made for HD), and `shrink=2` renders at half size, as a host's
+preview does.
+
+The test clip comes from YouTube and is for private testing only.
