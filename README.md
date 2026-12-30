@@ -6,11 +6,15 @@ order, whole or in tiles.
 
 - `damage-core`: the picture maths. No plugin code, no `unsafe`, no dependencies.
 - `damage-test`: runs it on PNG files, to judge the look without a host.
-- `damage-ofx` (to come): the OpenFX filter.
+- `damage-ofx`: the OpenFX filter, **Film Damage** in the Stylize group. Float RGBA, renders in tiles and at
+  reduced preview sizes. Its OpenFX bindings (`ffi.rs`) come from green-key.
 
 Licence: MIT OR Apache-2.0. MLT's `oldfilm` module and frei0r were looked at for the look only; no code was taken.
 
+The plugin id is `local.filmdamage.FilmDamage` for now. Saved projects refer to it, so settle it before sharing.
+
 ```sh
+./build.sh          # dist/FilmDamage.ofx.bundle, for Windows or Linux
 cargo test --release
 # input: one PNG, or a folder of PNGs played in a loop
 cargo run --release -p damage-test -- anim ../ai-key/test-data/clip clip.png 72 preset=old   # animated PNG, 24 a second

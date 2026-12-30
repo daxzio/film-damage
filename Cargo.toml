@@ -1,5 +1,5 @@
 [workspace]
-members = ["damage-core", "damage-test"]
+members = ["damage-core", "damage-ofx", "damage-test"]
 resolver = "3"
 
 [workspace.package]

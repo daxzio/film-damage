@@ -1,0 +1,16 @@
+[package]
+name = "damage-ofx"
+description = "Film Damage: the OpenFX filter"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "film_damage"
+crate-type = ["cdylib"]
+
+[dependencies]
+damage-core = { path = "../damage-core" }
+
+[lints]
+workspace = true
