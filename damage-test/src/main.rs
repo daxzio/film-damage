@@ -2,7 +2,7 @@
 //!
 //! The input is one PNG, or a folder of PNGs played in name order (and looped).
 //! Settings come after the other arguments as `name=value`; see `set` for the names.
-use damage_core::{Colour, Image, Rect, Settings, Tint, margin, preset, render};
+use damage_core::{Colour, Image, Rect, Settings, Shape, Tint, margin, preset, render};
 use std::{error::Error, fs::File, io::BufWriter, path::Path};
 
 type Res<T> = Result<T, Box<dyn Error>>;
@@ -20,7 +20,8 @@ names: preset (light, old, 35mm, 16mm, newsreel, silent, grindhouse, super8, non
   flicker, flicker.strength, flicker.speed, weave, weave.amount, weave.speed, weave.rotation,
   grain, grain.strength, grain.size, grain.colour (0 to 1),
   tone, tone.fade, tone.loss, tone.tint (red, yellow, sepia, blue), tone.tint_strength,
-  vignette, vignette.strength, vignette.size, vignette.softness
+  vignette, vignette.strength, vignette.size, vignette.softness,
+  gate, gate.shape (whole, 4:3, square), gate.rounding, gate.softness
   (on/off groups take 0 or 1; colours take dark, light or mixed)";
 
 struct Pic {
@@ -158,6 +159,17 @@ fn set(s: &mut Settings, name: &str, v: &str) -> Res<()> {
         "vignette.strength" => s.vignette.strength = num()?,
         "vignette.size" => s.vignette.size = num()?,
         "vignette.softness" => s.vignette.softness = num()?,
+        "gate" => s.gate.on = on()?,
+        "gate.shape" => {
+            s.gate.shape = match v {
+                "whole" => Shape::Whole,
+                "4:3" => Shape::Academy,
+                "square" => Shape::Square,
+                _ => return Err(format!("{name}: whole, 4:3 or square, not {v}").into()),
+            }
+        }
+        "gate.rounding" => s.gate.rounding = num()?,
+        "gate.softness" => s.gate.softness = num()?,
         _ => return Err(format!("unknown setting {name}\n\n{USAGE}").into()),
     }
     Ok(())

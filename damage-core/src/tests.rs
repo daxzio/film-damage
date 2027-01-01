@@ -24,13 +24,14 @@ fn busy() -> Settings {
     s.weave.rotation = 0.5;
     (s.tone.on, s.vignette.on) = (true, true);
     s.stains = Stains { on: true, amount: 2.0, size: 40.0, ..s.stains };
+    s.gate = Frame { on: true, shape: Shape::Square, ..s.gate };
     s
 }
 
 /// Everything off.
 fn off(s: &mut Settings) {
     (s.scratches.on, s.dust.on, s.flicker.on, s.weave.on) = (false, false, false, false);
-    (s.stains.on, s.grain.on, s.tone.on, s.vignette.on) = (false, false, false, false);
+    (s.stains.on, s.grain.on, s.tone.on, s.vignette.on, s.gate.on) = (false, false, false, false, false);
 }
 
 fn frame() -> Rect {
@@ -126,7 +127,7 @@ fn each_control_at_zero_leaves_the_picture_unchanged() {
         f(&mut s);
         s
     };
-    let cases: [(&str, Settings); 10] = [
+    let cases: [(&str, Settings); 11] = [
         ("scratch strength", only(&|s| (s.scratches.on, s.scratches.strength) = (true, 0.0))),
         ("scratch amount", only(&|s| (s.scratches.on, s.scratches.amount) = (true, 0.0))),
         ("dust and hair amounts", only(&|s| (s.dust.on, s.dust.amount, s.dust.hairs) = (true, 0.0, 0.0))),
@@ -136,6 +137,7 @@ fn each_control_at_zero_leaves_the_picture_unchanged() {
         ("stain strength", only(&|s| (s.stains.on, s.stains.strength) = (true, 0.0))),
         ("stain amount", only(&|s| (s.stains.on, s.stains.amount) = (true, 0.0))),
         ("colour strengths", only(&|s| s.tone = Tone { on: true, fade: 0.0, loss: 0.0, tint: Tint::Sepia, tint_strength: 0.0 })),
+        ("a film frame of the whole picture, with sharp corners", only(&|s| s.gate = Frame { on: true, shape: Shape::Whole, rounding: 0.0, softness: 0.0 })),
         ("vignette strength", only(&|s| (s.vignette.on, s.vignette.strength) = (true, 0.0))),
     ];
     for (name, s) in cases {
@@ -146,10 +148,11 @@ fn each_control_at_zero_leaves_the_picture_unchanged() {
 #[test]
 fn each_group_alone_changes_the_picture() {
     let pic = picture();
-    for group in 0..8 {
+    for group in 0..9 {
         let mut s = busy();
         (s.scratches.on, s.dust.on, s.flicker.on, s.weave.on) = (group == 0, group == 1, group == 2, group == 3);
         (s.grain.on, s.tone.on, s.vignette.on, s.stains.on) = (group == 4, group == 5, group == 6, group == 7);
+        s.gate.on = group == 8;
         let changed = (0..20).any(|t| whole(&pic, f64::from(t), &s) != pic);
         assert!(changed, "group {group}");
     }
@@ -469,4 +472,79 @@ fn stains_are_brown_unless_the_film_is_black_and_white() {
     assert!(!brown.is_empty() && brown.iter().all(|c| c[0] > c[1] && c[1] > c[2] && c[0] < 0.35));
     (s.tone.on, s.tone.loss) = (true, 1.0);
     assert!(colours(&s).iter().all(|c| (c[0] - c[2]).abs() < 1e-6));
+}
+
+/// Only a film frame, sharp unless changed.
+fn gate_only(shape: Shape, rounding: f32, pixel_aspect: f32) -> Settings {
+    let mut s = Settings { threads: 2, pixel_aspect, ..Settings::default() };
+    off(&mut s);
+    s.gate = Frame { on: true, shape, rounding, softness: 0.0 };
+    s
+}
+
+fn white(w: usize, h: usize, s: &Settings) -> Vec<[f32; 4]> {
+    let r = Rect::new(0, 0, w, h);
+    let mut out = vec![[0.0; 4]; w * h];
+    render(Image { pixels: &vec![[1.0; 4]; w * h], rect: r }, &mut out, r, r, 3.0, s);
+    out
+}
+
+#[test]
+fn a_film_frame_has_the_shape_asked_for() {
+    // Wide, upright and already right; square pixels and wide ones.
+    for (w, h, shape, aspect, want) in [
+        (320, 180, Shape::Academy, 1.0, (240, 180)),
+        (180, 320, Shape::Academy, 1.0, (180, 135)),
+        (240, 180, Shape::Academy, 1.0, (240, 180)),
+        (320, 180, Shape::Square, 1.0, (180, 180)),
+        (320, 180, Shape::Academy, 2.0, (120, 180)),
+        (320, 180, Shape::Whole, 1.0, (320, 180)),
+    ] {
+        let out = white(w, h, &gate_only(shape, 0.0, aspect));
+        let clear = |px: &[f32; 4]| f32::from(px[0] > 0.5);
+        let across: f32 = (0..w).map(|x| clear(&out[h / 2 * w + x])).sum();
+        let down: f32 = (0..h).map(|y| clear(&out[y * w + w / 2])).sum();
+        assert!((across - want.0 as f32).abs() <= 1.0 && (down - want.1 as f32).abs() <= 1.0, "{shape:?} in {w}x{h}, pixels {aspect}: {across}x{down}");
+        assert!(out.iter().all(|p| p[3] == 1.0));
+    }
+}
+
+#[test]
+fn a_film_frame_has_round_corners_and_solid_black() {
+    let s = gate_only(Shape::Academy, 0.3, 1.0);
+    let out = white(320, 180, &s);
+    // The opening starts 40 in; its corner is black, its sides are clear.
+    assert_eq!(out[41], [0.0, 0.0, 0.0, 1.0]);
+    assert_eq!((out[160][0], out[90 * 320 + 41][0], out[90 * 320 + 160][0]), (1.0, 1.0, 1.0));
+    // Black bars, also where the picture is clear.
+    let r = Rect::new(0, 0, 320, 180);
+    let mut over = vec![[0.5; 4]; 320 * 180];
+    render(Image { pixels: &vec![[0.0; 4]; 320 * 180], rect: r }, &mut over, r, r, 3.0, &s);
+    assert_eq!((over[90 * 320 + 5], over[90 * 320 + 160]), ([0.0, 0.0, 0.0, 1.0], [0.0; 4]));
+    // Overall Amount doesn't thin it.
+    assert_eq!(white(320, 180, &Settings { amount: 0.3, ..s }), out);
+}
+
+#[test]
+fn dirt_lands_where_the_film_frame_shows_it() {
+    let mut s = gate_only(Shape::Square, 0.0, 1.0);
+    (s.dust.on, s.dust.amount, s.dust.hairs, s.dust.size, s.bursts.strength) = (true, 20.0, 0.0, 4.0, 0.0);
+    let dirty = |s: &Settings| {
+        let r = Rect::new(0, 0, 400, 200);
+        let mut out = vec![[0.0; 4]; 400 * 200];
+        let mut n = [0; 4];
+        for f in 0..40 {
+            render(Image { pixels: &vec![[1.0; 4]; 400 * 200], rect: r }, &mut out, r, r, f64::from(f), s);
+            for (i, p) in out.iter().enumerate() {
+                n[i % 400 / 100] += i32::from(p[0] < 0.9);
+            }
+        }
+        n
+    };
+    let framed = dirty(&s);
+    s.gate.on = false;
+    let open: i32 = dirty(&s).iter().sum();
+    // The bars are the outer quarters. The middle has all the dirt, on both sides.
+    let inside = framed[1] + framed[2];
+    assert!((inside as f32 / open as f32 - 1.0).abs() < 0.15 && framed[1] * 2 > framed[2] && framed[2] * 2 > framed[1], "{framed:?}, {open} without");
 }

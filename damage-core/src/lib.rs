@@ -1,7 +1,7 @@
 //! Film Damage. Picture maths only: no plugin code, no files.
 //!
 //! Makes a clean picture look like a worn film print: vertical scratches, dust and hairs, stains,
-//! flicker, gate weave, grain, faded colour and dark corners. Everything random comes from the seed,
+//! flicker, gate weave, grain, faded colour, dark corners and the old frame shape. Everything random comes from the seed,
 //! the frame number and the position, so any frame renders the same, in any order, whole or in pieces.
 #![forbid(unsafe_code)]
 
@@ -144,6 +144,27 @@ pub struct Vignette {
     pub softness: f32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shape {
+    /// As the picture is.
+    Whole,
+    /// 4:3, as on silent, 16mm and home movie film.
+    Academy,
+    Square,
+}
+
+/// The film's own frame: black around the picture, with round corners. It is either there or not;
+/// `amount` does not make it see-through.
+#[derive(Clone, Debug)]
+pub struct Frame {
+    pub on: bool,
+    pub shape: Shape,
+    /// 0 to 1: from square corners to as round as they can be.
+    pub rounding: f32,
+    /// 0 to 1: how blurred the edge is.
+    pub softness: f32,
+}
+
 #[derive(Clone, Debug)]
 pub struct Settings {
     pub seed: u32,
@@ -158,6 +179,9 @@ pub struct Settings {
     pub grain: FilmGrain,
     pub tone: Tone,
     pub vignette: Vignette,
+    pub gate: Frame,
+    /// Width of a pixel compared with its height.
+    pub pixel_aspect: f32,
     /// Size of this picture compared with the full-size one (half-size preview: 0.5).
     pub scale: f32,
     pub threads: usize,
@@ -179,6 +203,9 @@ impl Default for Settings {
             // Off at first, as they change how the whole picture is graded.
             tone: Tone { on: false, fade: 0.3, loss: 0.2, tint: Tint::Red, tint_strength: 0.3 },
             vignette: Vignette { on: false, strength: 0.4, size: 0.4, softness: 0.7 },
+            // Off at first, as it hides part of the picture.
+            gate: Frame { on: false, shape: Shape::Academy, rounding: 0.15, softness: 0.15 },
+            pixel_aspect: 1.0,
             scale: 1.0,
             threads,
         }
@@ -258,6 +285,7 @@ pub fn preset(name: &str) -> Option<Settings> {
             s.grain = FilmGrain { strength: 0.2, size: 2.5, colour: 0.0, ..s.grain };
             s.tone = Tone { on: true, fade: 0.25, loss: 1.0, tint: Tint::Sepia, tint_strength: 0.5 };
             s.vignette = Vignette { on: true, strength: 0.65, size: 0.35, softness: 0.65 };
+            s.gate = Frame { on: true, rounding: 0.15, softness: 0.25, ..s.gate };
         }
         "super8" => {
             s.stains = Stains { on: true, amount: 0.15, size: 160.0, strength: 0.3, life: 2.0, colour: Colour::Dark };
@@ -268,10 +296,11 @@ pub fn preset(name: &str) -> Option<Settings> {
             s.grain = FilmGrain { strength: 0.22, size: 3.0, colour: 0.25, ..s.grain };
             s.tone = Tone { on: true, fade: 0.35, loss: 0.1, tint: Tint::Yellow, tint_strength: 0.5 };
             s.vignette = Vignette { on: true, strength: 0.5, ..s.vignette };
+            s.gate = Frame { on: true, rounding: 0.2, softness: 0.15, ..s.gate };
         }
         "none" => {
             (s.scratches.on, s.dust.on, s.flicker.on, s.weave.on) = (false, false, false, false);
-            (s.stains.on, s.grain.on, s.tone.on, s.vignette.on) = (false, false, false, false);
+            (s.stains.on, s.grain.on, s.tone.on, s.vignette.on, s.gate.on) = (false, false, false, false, false);
         }
         "default" => {}
         _ => return None,
@@ -392,10 +421,14 @@ pub fn render(input: Image, out: &mut [[f32; 4]], out_rect: Rect, frame: Rect, t
     let (w, h) = (frame.w as f32, frame.h as f32);
     let shift = shift(s, time, f);
     let gain = gain(s, time, f);
-    let marks = marks::marks(s, w, h, f);
+    // Dirt is spread over what shows, so its amounts hold inside a film frame too. Marks are placed
+    // from the opening's corner.
+    let opening = light::Opening::new(s, frame);
+    let marks = marks::marks(s, opening.w, opening.h, f);
     let grain = Grain::new(s, out_rect, frame, f);
     let tone = light::Tone::new(s);
-    let vignette = light::Vignette::new(s, frame);
+    let vignette = light::Vignette::new(s, opening);
+    let gate = light::Gate::new(s, opening);
     let (cx, cy) = (0.5 * w, 0.5 * h);
     let (sin, cos) = shift.map_or((0.0, 1.0), |sh| sh.turn.sin_cos());
 
@@ -416,7 +449,7 @@ pub fn render(input: Image, out: &mut [[f32; 4]], out_rect: Rect, frame: Rect, t
         let fx0 = (out_rect.x - frame.x) as f32 + 0.5;
         // The film rows this output row can reach, to skip marks that can't touch it.
         let (a, b) = (film(fx0, fy)[1], film(fx0 + out_rect.w as f32, fy)[1]);
-        let (top, bottom) = (a.min(b) - 1.0, a.max(b) + 1.0);
+        let (top, bottom) = (a.min(b) - opening.y - 1.0, a.max(b) - opening.y + 1.0);
         let near: Vec<&Mark> = marks.iter().filter(|m| m.bbox[1] <= bottom && m.bbox[3] >= top).collect();
         for (i, px) in line.iter_mut().enumerate() {
             let [qx, qy] = film(fx0 + i as f32, fy);
@@ -426,7 +459,7 @@ pub fn render(input: Image, out: &mut [[f32; 4]], out_rect: Rect, frame: Rect, t
             };
         }
         // In the order it happens: grain in the picture, dyes that fade, dirt and scratches on the
-        // film, and last the projector's light.
+        // film, and last the projector's light and gate.
         if let Some(grain) = &grain {
             grain.apply(row, line);
         }
@@ -435,13 +468,13 @@ pub fn render(input: Image, out: &mut [[f32; 4]], out_rect: Rect, frame: Rect, t
         }
         // Film positions go up by `cos` a pixel, so only these pixels can be inside a mark's box;
         // one more on each side for rounding.
-        let start = film(fx0, fy)[0];
+        let start = film(fx0, fy)[0] - opening.x;
         for m in near {
             let first = (((m.bbox[0] - start) / cos).floor() - 1.0).max(0.0) as usize;
             let last = (((m.bbox[2] - start) / cos).ceil() + 2.0).clamp(0.0, line.len() as f32) as usize;
             for (i, px) in line.iter_mut().enumerate().take(last).skip(first) {
                 let [qx, qy] = film(fx0 + i as f32, fy);
-                let c = m.cover(qx, qy);
+                let c = m.cover(qx - opening.x, qy - opening.y);
                 if c > 0.0 {
                     let alpha = px[3];
                     for (ch, t) in px.iter_mut().zip(m.target) {
@@ -456,6 +489,11 @@ pub fn render(input: Image, out: &mut [[f32; 4]], out_rect: Rect, frame: Rect, t
                 for ch in &mut px[..3] {
                     *ch *= gain;
                 }
+            }
+        }
+        if let Some(gate) = &gate {
+            for (i, px) in line.iter_mut().enumerate() {
+                gate.apply(px, fx0 + i as f32, fy);
             }
         }
     });

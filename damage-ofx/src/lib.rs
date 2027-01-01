@@ -9,7 +9,7 @@
 #[allow(clippy::missing_safety_doc)]
 mod ffi;
 
-use damage_core::{Colour, Image, Rect, Settings, Tint};
+use damage_core::{Colour, Image, Rect, Settings, Shape, Tint};
 use ffi::*;
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -26,6 +26,8 @@ const COLOURS: [Colour; 3] = [Colour::Dark, Colour::Light, Colour::Mixed];
 const COLOUR_NAMES: [&CStr; 3] = [c"Dark", c"Light", c"Mixed"];
 const TINTS: [Tint; 4] = [Tint::Red, Tint::Yellow, Tint::Sepia, Tint::Blue];
 const TINT_NAMES: [&CStr; 4] = [c"Faded Red", c"Yellowed", c"Sepia", c"Cold Blue"];
+const SHAPES: [Shape; 3] = [Shape::Whole, Shape::Academy, Shape::Square];
+const SHAPE_NAMES: [&CStr; 3] = [c"Whole Picture", c"4:3", c"Square"];
 
 /// The Preset menu: what it shows, and the name in `damage-core`. The first entry of the menu,
 /// before these, is [`NO_PRESET`].
@@ -110,7 +112,7 @@ const fn group(id: &'static CStr, label: &'static CStr) -> Control {
 
 /// Every control, in the order shown. Sizes are in pixels of the full-size picture. Defaults come
 /// from `damage-core`.
-const CONTROLS: [Control; 53] = [
+const CONTROLS: [Control; 58] = [
     Control {
         id: c"preset",
         label: c"Preset",
@@ -119,7 +121,7 @@ const CONTROLS: [Control; 53] = [
         kind: Kind::Preset,
     },
     Control { id: c"seed", label: c"Seed", hint: c"Change it for a different, equally random version", group: c"", kind: Kind::Seed },
-    num!(c"amount", c"Overall Amount", c"Scales every kind of damage at once; 0 leaves the picture unchanged", c"", 0.0, 100.0, 100.0, amount),
+    num!(c"amount", c"Overall Amount", c"Scales every kind of damage at once, but not the Film Frame; 0 leaves the picture unchanged", c"", 0.0, 100.0, 100.0, amount),
     group(c"scratches", c"Scratches"),
     switch!(c"scratchesOn", c"Scratches", c"Thin vertical lines that come and go", c"scratches", scratches.on),
     num!(c"scratchAmount", c"Amount", c"How many are on screen, on average", c"scratches", 0.0, 20.0, 1.0, scratches.amount),
@@ -182,6 +184,17 @@ const CONTROLS: [Control; 53] = [
     num!(c"vignetteStrength", c"Strength", c"How dark the corners get", c"vignette", 0.0, 100.0, 100.0, vignette.strength),
     num!(c"vignetteSize", c"Size", c"How far out it starts: 0 is the middle, 100 the corners", c"vignette", 0.0, 100.0, 100.0, vignette.size),
     num!(c"vignetteSoftness", c"Softness", c"How slowly it gets darker", c"vignette", 1.0, 100.0, 100.0, vignette.softness),
+    group(c"gate", c"Film Frame"),
+    switch!(c"gateOn", c"Film Frame", c"Black around the picture, in the shape of an old film frame", c"gate", gate.on),
+    Control {
+        id: c"gateShape",
+        label: c"Shape",
+        hint: c"4:3 is the shape of silent, 16mm and home movie film; Whole Picture only changes the edges",
+        group: c"gate",
+        kind: Kind::Menu { names: &SHAPE_NAMES, get: |s| entry(&SHAPES, s.gate.shape), set: |s, i| s.gate.shape = SHAPES[i] },
+    },
+    num!(c"gateRounding", c"Rounding", c"How round the corners are", c"gate", 0.0, 100.0, 100.0, gate.rounding),
+    num!(c"gateSoftness", c"Softness", c"How blurred the edge is", c"gate", 0.0, 100.0, 100.0, gate.softness),
 ];
 
 fn controls() -> impl Iterator<Item = &'static Control> {
@@ -272,7 +285,7 @@ unsafe fn describe(s: &Suites, effect: Effect) -> Status {
         }
         s.set_str(p, c"OfxPropLabel", 0, c"Film Damage");
         s.set_str(p, c"OfxImageEffectPluginPropGrouping", 0, c"Stylize");
-        s.set_str(p, c"OfxPropPluginDescription", 0, c"Makes footage look like a worn film print: scratches, dust and hairs, stains, flicker, gate weave, grain, faded colour and dark corners");
+        s.set_str(p, c"OfxPropPluginDescription", 0, c"Makes footage look like a worn film print: scratches, dust and hairs, stains, flicker, gate weave, grain, faded colour, dark corners and the old frame shape");
         s.set_str(p, c"OfxImageEffectPropSupportedContexts", 0, c"OfxImageEffectContextFilter");
         s.set_str(p, c"OfxImageEffectPropSupportedPixelDepths", 0, c"OfxBitDepthFloat");
         s.set_str(p, c"OfxImageEffectPluginRenderThreadSafety", 0, c"OfxImageEffectRenderFullySafe");
@@ -413,7 +426,7 @@ unsafe fn settings(s: &Suites, effect: Effect, time: f64, scale: f64) -> Setting
 
 /// Whether these settings leave the picture exactly as it is.
 fn unchanged(s: &Settings) -> bool {
-    s.amount <= 0.0 || !(s.scratches.on || s.dust.on || s.stains.on || s.flicker.on || s.weave.on || s.grain.on || s.tone.on || s.vignette.on)
+    s.amount <= 0.0 || !(s.scratches.on || s.dust.on || s.stains.on || s.flicker.on || s.weave.on || s.grain.on || s.tone.on || s.vignette.on || s.gate.on)
 }
 
 // ---- clips and images ------------------------------------------------------------------------
@@ -589,7 +602,8 @@ unsafe fn render(s: &Suites, effect: Effect, in_args: Props) -> Option<Status> {
         if win[0] >= win[2] || win[1] >= win[3] {
             return Some(OK);
         }
-        let frame = frame_bounds(s, source, time, [sx, sy], pixel_aspect(s, source)).unwrap_or(src.bounds);
+        let aspect = pixel_aspect(s, source);
+        let frame = frame_bounds(s, source, time, [sx, sy], aspect).unwrap_or(src.bounds);
 
         // damage-core counts rows down from the top of the frame.
         let top = frame[3];
@@ -608,7 +622,9 @@ unsafe fn render(s: &Suites, effect: Effect, in_args: Props) -> Option<Status> {
 
         let (ow, oh) = ((win[2] - win[0]) as usize, (win[3] - win[1]) as usize);
         let mut pixels = vec![[0.0f32; 4]; ow * oh];
-        let set = settings(s, effect, time, sx);
+        let mut set = settings(s, effect, time, sx);
+        // A preview can be smaller one way than the other.
+        set.pixel_aspect = (aspect * sy / sx) as f32;
         damage_core::render(Image { pixels: &input, rect: core(src.bounds) }, &mut pixels, core(win), core(frame), time, &set);
 
         for (r, row) in pixels.chunks_exact(ow).enumerate() {
