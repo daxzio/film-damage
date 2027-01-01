@@ -10,7 +10,7 @@ order, whole or in tiles.
 - `damage-ofx`: the OpenFX filter, **Film Damage** in the Stylize group. Float RGBA, renders in tiles and at
   reduced preview sizes. Its OpenFX bindings (`ffi.rs`) come from green-key.
 
-Licence: MIT OR Apache-2.0. MLT's `oldfilm` module and frei0r were looked at for the look only; no code was taken.
+Licence: MIT OR Apache-2.0, at your choice; borrowed parts are listed in `ATTRIBUTION.md`. MLT's `oldfilm` module and frei0r were looked at for the look only; no code was taken.
 
 The plugin id is `com.nangtani.FilmDamage`. Saved projects refer to it, so it must not change.
 

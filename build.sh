@@ -10,4 +10,8 @@ esac
 d=dist/FilmDamage.ofx.bundle/Contents/$arch
 mkdir -p "$d"
 cp "$lib" "$d/FilmDamage.ofx"
+# The licences ask for their notices to go with every copy.
+r=dist/FilmDamage.ofx.bundle/Contents/Resources
+mkdir -p "$r"
+cp LICENSE-MIT LICENSE-APACHE ATTRIBUTION.md "$r"
 echo "built $d/FilmDamage.ofx"
