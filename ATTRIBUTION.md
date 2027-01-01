@@ -1,6 +1,11 @@
 # Attribution
 
-Film Damage is MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`).
+Film Damage is MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`), apart from the pictures in the source's `docs`
+folder. Those are made from photos under the [Unsplash licence](https://unsplash.com/license), cropped and with Film
+Damage applied:
+
+- `super8.jpg`: [Rocky cliffs above ocean in Inishmore](https://unsplash.com/photos/people-stand-on-a-rugged-cliff-overlooking-the-ocean-waves-mdBw32Kju0k) by Jonathan Borba
+- `grindhouse.jpg`: [Steam locomotive at Redfern station](https://unsplash.com/photos/steam-locomotive-at-redfern-station-8DUD8IA5WUI) by Peaky_82
 
 `damage-ofx/src/ffi.rs` is adapted from the test plug-in of FilmCraft's OpenFX host
 ([storytold/filmcraft](https://github.com/storytold/filmcraft)), which came from

@@ -4,6 +4,12 @@ An OpenFX plug-in that makes clean footage look like a worn film print. It adds 
 flicker, gate weave, glowing highlights, grain, faded colour and dark corners. It can also add the old 4:3 film frame
 and the stutter of a slower film speed.
 
+![A sea cliff before and after: faded, grainy colour in a black frame with round corners, with a hair in the sky](docs/super8.jpg)
+*The Super 8 preset. Photo: [Jonathan Borba](https://unsplash.com/photos/people-stand-on-a-rugged-cliff-overlooking-the-ocean-waves-mdBw32Kju0k), Inishmore, Ireland.*
+
+![A steam train at night before and after: reddened colour, specks of dirt and a long scratch](docs/grindhouse.jpg)
+*The Grindhouse preset. Photo: [Peaky_82](https://unsplash.com/photos/steam-locomotive-at-redfern-station-8DUD8IA5WUI), Redfern, Australia.*
+
 It works in programs that host OpenFX effects, on Windows and Linux. There is no macOS build. It runs on the
 processor, so it needs no particular graphics card.
 
@@ -82,3 +88,5 @@ The plug-in's id is `com.nangtani.FilmDamage`. Saved projects refer to it, so it
 
 MIT OR Apache-2.0, at your choice: see `LICENSE-MIT` and `LICENSE-APACHE`. Borrowed parts are listed in
 `ATTRIBUTION.md`. MLT's `oldfilm` module and frei0r were looked at for the look only; no code was taken from them.
+
+The pictures in `docs` are made from photos under the [Unsplash licence](https://unsplash.com/license) instead.
