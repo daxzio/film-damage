@@ -1,4 +1,4 @@
-//! Film Damage as an OpenFX filter. The damage itself is in `damage-core`; this turns the host's
+//! Worn Reel as an OpenFX filter. The damage itself is in `damage-core`; this turns the host's
 //! images and settings into its terms.
 //!
 //! Images are float RGBA, bottom row first, with rows found through `OfxImagePropRowBytes`, which
@@ -225,7 +225,7 @@ static PLUGIN: Plug = Plug(OfxPlugin {
     plugin_api: c"OfxImageEffectPluginAPI".as_ptr(),
     api_version: 1,
     // Saved projects refer to this id: settle it before sharing the plugin.
-    plugin_identifier: c"com.nangtani.FilmDamage".as_ptr(),
+    plugin_identifier: c"com.nangtani.WornReel".as_ptr(),
     version_major: 0,
     version_minor: 1,
     set_host,
@@ -293,7 +293,7 @@ unsafe fn describe(s: &Suites, effect: Effect) -> Status {
         if (s.fx.get_property_set)(effect, &mut p) != OK {
             return FAILED;
         }
-        s.set_str(p, c"OfxPropLabel", 0, c"Film Damage");
+        s.set_str(p, c"OfxPropLabel", 0, c"Worn Reel");
         s.set_str(p, c"OfxImageEffectPluginPropGrouping", 0, c"Stylize");
         s.set_str(p, c"OfxPropPluginDescription", 0, c"Makes footage look like a worn film print: scratches, dust and hairs, stains, flicker, gate weave, glowing highlights, grain, faded colour, dark corners, and the old frame shape and speed");
         s.set_str(p, c"OfxImageEffectPropSupportedContexts", 0, c"OfxImageEffectContextFilter");

@@ -1,4 +1,4 @@
-//! Runs Film Damage on PNG files, to judge the look without a host.
+//! Runs Worn Reel on PNG files, to judge the look without a host.
 //!
 //! The input is one PNG, or a folder of PNGs played in name order (and looped).
 //! Settings come after the other arguments as `name=value`; see `set` for the names.

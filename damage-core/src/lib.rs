@@ -1,4 +1,4 @@
-//! Film Damage. Picture maths only: no plugin code, no files.
+//! Worn Reel. Picture maths only: no plugin code, no files.
 //!
 //! Makes a clean picture look like a worn film print: vertical scratches, dust and hairs, stains,
 //! flicker, gate weave, glowing highlights, grain, faded colour, dark corners and the old frame shape. Everything random comes from the seed,

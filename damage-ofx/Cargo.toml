@@ -1,12 +1,12 @@
 [package]
 name = "damage-ofx"
-description = "Film Damage: the OpenFX filter"
+description = "Worn Reel: the OpenFX filter"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [lib]
-name = "film_damage"
+name = "worn_reel"
 crate-type = ["cdylib"]
 
 [dependencies]

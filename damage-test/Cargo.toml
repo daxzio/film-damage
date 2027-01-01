@@ -1,6 +1,6 @@
 [package]
 name = "damage-test"
-description = "Film Damage: runs the maths on PNG files"
+description = "Worn Reel: runs the maths on PNG files"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

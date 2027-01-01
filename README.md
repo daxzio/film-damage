@@ -1,4 +1,4 @@
-# Film Damage
+# Worn Reel
 
 An OpenFX plug-in that makes clean footage look like a worn film print. It adds scratches, dust and hairs, stains,
 flicker, gate weave, glowing highlights, grain, faded colour and dark corners. It can also add the old 4:3 film frame
@@ -16,7 +16,7 @@ processor, so it needs no particular graphics card.
 ## Install
 
 There is no ready-made download yet, so build it first (see below). Then close your video program and copy the whole
-`FilmDamage.ofx.bundle` folder to:
+`WornReel.ofx.bundle` folder to:
 
 - **Windows:** `C:\Program Files\Common Files\OFX\Plugins`
 - **Linux:** `/usr/OFX/Plugins`
@@ -25,7 +25,7 @@ To try it without installing, set the environment variable `OFX_PLUGIN_PATH` to 
 
 ## Use
 
-Add **Film Damage** to a clip, from the **Stylize** group, and pick a **Preset**:
+Add **Worn Reel** to a clip, from the **Stylize** group, and pick a **Preset**:
 
 | Preset | Look |
 | --- | --- |
@@ -52,17 +52,20 @@ The same frame always comes out the same, however often and in whatever order it
 
 ### Where it has been tested
 
-- **Natron 2.5** and **DaVinci Resolve 21.2** (free version), on Windows. In Resolve, the Preset menu and adjustment
-  clips have not been tried.
+- **Natron 2.5** and **DaVinci Resolve 21.2** (free version), on Windows.
 - **[FilmCraft](https://github.com/storytold/filmcraft)**, on Windows and Linux, in a development version with
   OpenFX support.
+
+In Resolve, put **Super 8** and **1920s Silent** straight on the clips. On an adjustment clip or a compound clip the
+damage steps at the film's speed but the picture does not, because Resolve gives an effect only the current picture
+there.
 
 ## Build
 
 You need a recent stable [Rust](https://rustup.rs). On Windows, run this in Git Bash:
 
 ```sh
-./build.sh              # makes dist/FilmDamage.ofx.bundle
+./build.sh              # makes dist/WornReel.ofx.bundle
 cargo test --release
 ```
 
@@ -82,7 +85,7 @@ cargo run --release -p damage-test -- time picture.png 20                       
 
 Run it with no arguments for every setting name. `shrink=2` renders at half size, as a video program's preview does.
 
-The plug-in's id is `com.nangtani.FilmDamage`. Saved projects refer to it, so it must not change.
+The plug-in's id is `com.nangtani.WornReel`. Saved projects refer to it, so it must not change.
 
 ## Licence
 
