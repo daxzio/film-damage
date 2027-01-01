@@ -23,13 +23,14 @@ fn busy() -> Settings {
     s.weave.amount = 3.0;
     s.weave.rotation = 0.5;
     (s.tone.on, s.vignette.on) = (true, true);
+    s.stains = Stains { on: true, amount: 2.0, size: 40.0, ..s.stains };
     s
 }
 
 /// Everything off.
 fn off(s: &mut Settings) {
     (s.scratches.on, s.dust.on, s.flicker.on, s.weave.on) = (false, false, false, false);
-    (s.grain.on, s.tone.on, s.vignette.on) = (false, false, false);
+    (s.stains.on, s.grain.on, s.tone.on, s.vignette.on) = (false, false, false, false);
 }
 
 fn frame() -> Rect {
@@ -125,13 +126,15 @@ fn each_control_at_zero_leaves_the_picture_unchanged() {
         f(&mut s);
         s
     };
-    let cases: [(&str, Settings); 8] = [
+    let cases: [(&str, Settings); 10] = [
         ("scratch strength", only(&|s| (s.scratches.on, s.scratches.strength) = (true, 0.0))),
         ("scratch amount", only(&|s| (s.scratches.on, s.scratches.amount) = (true, 0.0))),
         ("dust and hair amounts", only(&|s| (s.dust.on, s.dust.amount, s.dust.hairs) = (true, 0.0, 0.0))),
         ("flicker strength", only(&|s| (s.flicker.on, s.flicker.strength) = (true, 0.0))),
         ("weave amount and rotation", only(&|s| (s.weave.on, s.weave.amount, s.weave.rotation) = (true, 0.0, 0.0))),
         ("grain strength", only(&|s| (s.grain.on, s.grain.strength) = (true, 0.0))),
+        ("stain strength", only(&|s| (s.stains.on, s.stains.strength) = (true, 0.0))),
+        ("stain amount", only(&|s| (s.stains.on, s.stains.amount) = (true, 0.0))),
         ("colour strengths", only(&|s| s.tone = Tone { on: true, fade: 0.0, loss: 0.0, tint: Tint::Sepia, tint_strength: 0.0 })),
         ("vignette strength", only(&|s| (s.vignette.on, s.vignette.strength) = (true, 0.0))),
     ];
@@ -143,10 +146,10 @@ fn each_control_at_zero_leaves_the_picture_unchanged() {
 #[test]
 fn each_group_alone_changes_the_picture() {
     let pic = picture();
-    for group in 0..7 {
+    for group in 0..8 {
         let mut s = busy();
         (s.scratches.on, s.dust.on, s.flicker.on, s.weave.on) = (group == 0, group == 1, group == 2, group == 3);
-        (s.grain.on, s.tone.on, s.vignette.on) = (group == 4, group == 5, group == 6);
+        (s.grain.on, s.tone.on, s.vignette.on, s.stains.on) = (group == 4, group == 5, group == 6, group == 7);
         let changed = (0..20).any(|t| whole(&pic, f64::from(t), &s) != pic);
         assert!(changed, "group {group}");
     }
@@ -186,7 +189,7 @@ fn fractional_times_stay_on_their_frame() {
 #[test]
 fn scratches_last_more_than_one_frame() {
     let mut s = busy();
-    (s.dust.on, s.scratches.amount) = (false, 2.0);
+    (s.dust.on, s.stains.on, s.scratches.amount) = (false, false, 2.0);
     let xs = |f| marks::marks(&s, 1000.0, 800.0, f).iter().map(|m| m.bbox[0]).collect::<Vec<_>>();
     // Over 200 frames, most frames share a scratch with the frame before.
     let shared = (1..200).filter(|&f| xs(f).iter().any(|a| xs(f - 1).iter().any(|b| (a - b).abs() < 5.0))).count();
@@ -197,14 +200,16 @@ fn scratches_last_more_than_one_frame() {
 fn average_counts_are_about_right() {
     let mut s = busy();
     (s.scratches.amount, s.dust.amount, s.dust.hairs) = (2.0, 10.0, 1.0);
+    s.bursts.strength = 0.0;
     let frames = 2000;
-    let (mut lines, mut specks, mut hairs) = (0, 0, 0);
+    let (mut lines, mut specks, mut hairs, mut stains) = (0, 0, 0, 0);
     for f in 0..frames {
         for m in marks::marks(&s, 1000.0, 800.0, f) {
             match m.shape {
                 marks::Shape::Line { .. } => lines += 1,
                 marks::Shape::Speck { .. } => specks += 1,
                 marks::Shape::Hair { .. } => hairs += 1,
+                marks::Shape::Stain { .. } => stains += 1,
             }
         }
     }
@@ -212,6 +217,7 @@ fn average_counts_are_about_right() {
     assert!((1.5..2.5).contains(&per(lines)), "scratches {}", per(lines));
     assert!((8.5..11.5).contains(&per(specks)), "specks {}", per(specks));
     assert!((0.6..1.4).contains(&per(hairs)), "hairs {}", per(hairs));
+    assert!((1.7..2.3).contains(&per(stains)), "stains {}", per(stains));
 }
 
 #[test]
@@ -221,7 +227,7 @@ fn scratches_match_their_amount_and_life() {
         for seed in 0..100 {
             let mut s = Settings { seed, ..Settings::default() };
             s.dust.on = false;
-            (s.scratches.amount, s.scratches.life) = (2.0, life);
+            (s.scratches.amount, s.scratches.life, s.bursts.strength) = (2.0, life, 0.0);
             let mut before: Vec<u32> = Vec::new();
             for f in 0..3000 {
                 // The phase of its bend stays the same for a scratch's whole life.
@@ -389,9 +395,78 @@ fn a_vignette_darkens_the_corners_alike_and_not_the_middle() {
 
 #[test]
 fn every_preset_can_be_drawn() {
-    for name in ["light", "default", "old", "silent", "super8"] {
+    for name in ["light", "default", "old", "35mm", "16mm", "newsreel", "silent", "grindhouse", "super8"] {
         let s = Settings { threads: 2, ..preset(name).unwrap() };
         assert!(whole(&picture(), 3.0, &s).iter().flatten().all(|v| v.is_finite()), "{name}");
     }
     assert!(preset("nonsense").is_none());
+}
+
+/// Scratches, specks, hairs and stains on each of `frames` frames.
+fn counts(s: &Settings, frames: i64) -> Vec<[f32; 4]> {
+    (0..frames)
+        .map(|f| {
+            let mut n = [0.0; 4];
+            for m in marks::marks(s, 1000.0, 800.0, f) {
+                n[match m.shape {
+                    marks::Shape::Line { .. } => 0,
+                    marks::Shape::Speck { .. } => 1,
+                    marks::Shape::Hair { .. } => 2,
+                    marks::Shape::Stain { .. } => 3,
+                }] += 1.0;
+            }
+            n
+        })
+        .collect()
+}
+
+#[test]
+fn bursts_keep_the_average_and_gather_the_dirt() {
+    let many = |strength: f32| -> Vec<[f32; 4]> {
+        (0..60)
+            .flat_map(|seed| {
+                let mut s = Settings { seed, ..busy() };
+                (s.scratches.amount, s.scratches.life, s.dust.amount, s.dust.hairs) = (2.0, 10.0, 10.0, 1.0);
+                s.bursts = Bursts { strength, length: 30.0 };
+                counts(&s, 1500)
+            })
+            .collect()
+    };
+    let (even, full) = (many(0.0), many(1.0));
+    for (i, (want, name)) in [(2.0, "scratches"), (10.0, "specks"), (1.0, "hairs"), (2.0, "stains")].into_iter().enumerate() {
+        let ((steady, a), (bursty, b)) = (spread(even.iter().map(|n| n[i])), spread(full.iter().map(|n| n[i])));
+        assert!((steady / want - 1.0).abs() < 0.06 && (bursty / want - 1.0).abs() < 0.06, "{name}: {steady} even, {bursty} in bursts, not {want}");
+        assert!(b > 1.2 * a, "{name}: varies by {b} in bursts, {a} even");
+    }
+    // They rise and fall together.
+    let together = |v: &[[f32; 4]]| {
+        let ((a, sa), (b, sb)) = (spread(v.iter().map(|n| n[0])), spread(v.iter().map(|n| n[1])));
+        v.iter().map(|n| (n[0] - a) * (n[1] - b)).sum::<f32>() / (v.len() as f32 * sa * sb)
+    };
+    assert!(together(&even).abs() < 0.05 && together(&full) > 0.3, "{} {}", together(&even), together(&full));
+}
+
+#[test]
+fn nothing_is_cut_off_at_the_edge_of_a_stain() {
+    let mut s = busy();
+    (s.scratches.on, s.dust.on, s.stains.size, s.stains.strength) = (false, false, 300.0, 1.0);
+    for m in (0..300).flat_map(|f| marks::marks(&s, 1000.0, 800.0, f)) {
+        let [l, t, r, b] = m.bbox;
+        for i in 0..=60 {
+            let p = i as f32 / 60.0;
+            let (x, y) = (l + (r - l) * p, t + (b - t) * p);
+            assert!([(l, y), (r, y), (x, t), (x, b)].iter().all(|&(x, y)| m.cover(x, y) == 0.0));
+        }
+    }
+}
+
+#[test]
+fn stains_are_brown_unless_the_film_is_black_and_white() {
+    let mut s = busy();
+    (s.scratches.on, s.dust.on, s.tone.on) = (false, false, false);
+    let colours = |s: &Settings| (0..100).flat_map(|f| marks::marks(s, 1000.0, 800.0, f)).map(|m| m.target).collect::<Vec<_>>();
+    let brown = colours(&s);
+    assert!(!brown.is_empty() && brown.iter().all(|c| c[0] > c[1] && c[1] > c[2] && c[0] < 0.35));
+    (s.tone.on, s.tone.loss) = (true, 1.0);
+    assert!(colours(&s).iter().all(|c| (c[0] - c[2]).abs() < 1e-6));
 }

@@ -29,7 +29,17 @@ const TINT_NAMES: [&CStr; 4] = [c"Faded Red", c"Yellowed", c"Sepia", c"Cold Blue
 
 /// The Preset menu: what it shows, and the name in `damage-core`. The first entry of the menu,
 /// before these, is [`NO_PRESET`].
-const PRESETS: [(&CStr, &str); 5] = [(c"Light", "light"), (c"Default", "default"), (c"Old", "old"), (c"1920s Silent", "silent"), (c"Super 8", "super8")];
+const PRESETS: [(&CStr, &str); 9] = [
+    (c"Light", "light"),
+    (c"Default", "default"),
+    (c"Old", "old"),
+    (c"Clean 35mm", "35mm"),
+    (c"16mm Documentary", "16mm"),
+    (c"Newsreel", "newsreel"),
+    (c"1920s Silent", "silent"),
+    (c"Grindhouse", "grindhouse"),
+    (c"Super 8", "super8"),
+];
 const NO_PRESET: &CStr = c"Choose a preset";
 
 enum Kind {
@@ -100,7 +110,7 @@ const fn group(id: &'static CStr, label: &'static CStr) -> Control {
 
 /// Every control, in the order shown. Sizes are in pixels of the full-size picture. Defaults come
 /// from `damage-core`.
-const CONTROLS: [Control; 43] = [
+const CONTROLS: [Control; 53] = [
     Control {
         id: c"preset",
         label: c"Preset",
@@ -125,6 +135,22 @@ const CONTROLS: [Control; 43] = [
     num!(c"hairAmount", c"Hair Amount", c"Hairs on screen, on average", c"dust", 0.0, 10.0, 1.0, dust.hairs),
     num!(c"hairLength", c"Hair Length", c"Length of a typical hair, in pixels", c"dust", 5.0, 500.0, 1.0, dust.hair_length),
     colour!(c"dustColour", c"dust", dust.colour),
+    group(c"stains", c"Stains"),
+    switch!(c"stainsOn", c"Stains", c"Large see-through patches, such as dried water or mildew", c"stains", stains.on),
+    num!(c"stainAmount", c"Amount", c"How many are on screen, on average", c"stains", 0.0, 10.0, 1.0, stains.amount),
+    num!(c"stainSize", c"Size", c"Size of a typical stain, in pixels", c"stains", 10.0, 1000.0, 1.0, stains.size),
+    num!(c"stainStrength", c"Strength", c"How strongly a stain shows", c"stains", 0.0, 100.0, 100.0, stains.strength),
+    num!(fixed c"stainLife", c"Life", c"How many frames one lasts, on average", c"stains", 1.0, 100.0, 1.0, stains.life),
+    Control {
+        id: c"stainColour",
+        label: c"Colour",
+        hint: c"Dark is black to brown, light is bleached, mixed is both",
+        group: c"stains",
+        kind: Kind::Menu { names: &COLOUR_NAMES, get: |s| entry(&COLOURS, s.stains.colour), set: |s, i| s.stains.colour = COLOURS[i] },
+    },
+    group(c"bursts", c"Dirt Bursts"),
+    num!(c"burstStrength", c"Strength", c"0 is equally dirty all along, 100 mostly clean with dirty bursts; the average stays the same", c"bursts", 0.0, 100.0, 100.0, bursts.strength),
+    num!(fixed c"burstLength", c"Length", c"Frames from one stretch to the next", c"bursts", 2.0, 500.0, 1.0, bursts.length),
     group(c"flicker", c"Flicker"),
     switch!(c"flickerOn", c"Flicker", c"The brightness pumps from frame to frame", c"flicker", flicker.on),
     num!(c"flickerStrength", c"Strength", c"How far the brightness swings", c"flicker", 0.0, 100.0, 100.0, flicker.strength),
@@ -246,7 +272,7 @@ unsafe fn describe(s: &Suites, effect: Effect) -> Status {
         }
         s.set_str(p, c"OfxPropLabel", 0, c"Film Damage");
         s.set_str(p, c"OfxImageEffectPluginPropGrouping", 0, c"Stylize");
-        s.set_str(p, c"OfxPropPluginDescription", 0, c"Makes footage look like a worn film print: scratches, dust and hairs, flicker, gate weave, grain, faded colour and dark corners");
+        s.set_str(p, c"OfxPropPluginDescription", 0, c"Makes footage look like a worn film print: scratches, dust and hairs, stains, flicker, gate weave, grain, faded colour and dark corners");
         s.set_str(p, c"OfxImageEffectPropSupportedContexts", 0, c"OfxImageEffectContextFilter");
         s.set_str(p, c"OfxImageEffectPropSupportedPixelDepths", 0, c"OfxBitDepthFloat");
         s.set_str(p, c"OfxImageEffectPluginRenderThreadSafety", 0, c"OfxImageEffectRenderFullySafe");
@@ -387,7 +413,7 @@ unsafe fn settings(s: &Suites, effect: Effect, time: f64, scale: f64) -> Setting
 
 /// Whether these settings leave the picture exactly as it is.
 fn unchanged(s: &Settings) -> bool {
-    s.amount <= 0.0 || !(s.scratches.on || s.dust.on || s.flicker.on || s.weave.on || s.grain.on || s.tone.on || s.vignette.on)
+    s.amount <= 0.0 || !(s.scratches.on || s.dust.on || s.stains.on || s.flicker.on || s.weave.on || s.grain.on || s.tone.on || s.vignette.on)
 }
 
 // ---- clips and images ------------------------------------------------------------------------
@@ -686,7 +712,7 @@ mod tests {
         for c in controls() {
             if let Kind::Num { .. } = c.kind {
                 let id = c.id.to_str().unwrap();
-                let fixed = ["scratchLife", "flickerSpeed", "weaveSpeed"].contains(&id);
+                let fixed = ["scratchLife", "stainLife", "burstLength", "flickerSpeed", "weaveSpeed"].contains(&id);
                 assert_eq!(effect.param_int(id, "OfxParamPropAnimates"), Some(c_int::from(!fixed)), "{id}");
             }
         }

@@ -1,6 +1,6 @@
 # Film Damage
 
-Makes clean footage look like a worn film print: vertical scratches, dust and hairs, flicker, gate weave, grain, faded
+Makes clean footage look like a worn film print: vertical scratches, dust and hairs, stains, flicker, gate weave, grain, faded
 colour and dark corners.
 Everything random comes from the seed, the frame number and the position, so any frame renders the same, in any
 order, whole or in tiles.
@@ -24,11 +24,12 @@ cargo run --release -p damage-test -- seq picture.png frames 48 shrink=2        
 cargo run --release -p damage-test -- time picture.png 20
 ```
 
-The plug-in's **Preset** menu (Light, Default, Old, 1920s Silent, Super 8) fills in every control except Seed and Overall Amount, then goes
+The plug-in's **Preset** menu (Light, Default, Old, Clean 35mm, 16mm Documentary, Newsreel, 1920s Silent,
+Grindhouse, Super 8) fills in every control except Seed and Overall Amount, then goes
 back to "Choose a preset", so the same one can be picked again. They are the presets of `damage-core`.
 
-Run `damage-test` with no arguments for every setting name. Presets: `light`, `default`, `old`, `silent`, `super8`,
-`none`.
+Run `damage-test` with no arguments for every setting name. Presets: `light`, `default`, `old`, `35mm`, `16mm`,
+`newsreel`, `silent`, `grindhouse`, `super8`, `none`.
 Sizes are in pixels of the full-size picture (made for HD), and `shrink=2` renders at half size, as a host's
 preview does.
 

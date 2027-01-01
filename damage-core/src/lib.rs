@@ -1,8 +1,8 @@
 //! Film Damage. Picture maths only: no plugin code, no files.
 //!
-//! Makes a clean picture look like a worn film print: vertical scratches, dust and hairs, flicker,
-//! gate weave, grain, faded colour and dark corners. Everything random comes from the seed, the frame number and the position, so
-//! any frame renders the same, in any order, whole or in pieces.
+//! Makes a clean picture look like a worn film print: vertical scratches, dust and hairs, stains,
+//! flicker, gate weave, grain, faded colour and dark corners. Everything random comes from the seed,
+//! the frame number and the position, so any frame renders the same, in any order, whole or in pieces.
 #![forbid(unsafe_code)]
 
 mod grain;
@@ -50,6 +50,32 @@ pub struct Dust {
     pub hairs: f32,
     pub hair_length: f32,
     pub colour: Colour,
+}
+
+/// Large see-through patches, such as dried water or mildew.
+#[derive(Clone, Debug)]
+pub struct Stains {
+    pub on: bool,
+    /// How many are on screen, on average.
+    pub amount: f32,
+    /// Size of a typical stain.
+    pub size: f32,
+    /// 0 to 1.
+    pub strength: f32,
+    /// How many frames one lasts, on average. Keep it the same for the whole clip.
+    pub life: f32,
+    /// Dark ones are black to brown, light ones bleached.
+    pub colour: Colour,
+}
+
+/// Dirty and clean stretches along the film. The amounts of scratches, dust, hairs and stains stay
+/// the same on average.
+#[derive(Clone, Debug)]
+pub struct Bursts {
+    /// 0 to 1: from the same all along to mostly clean with dirty bursts.
+    pub strength: f32,
+    /// Frames from one stretch to the next. Keep it the same for the whole clip.
+    pub length: f32,
 }
 
 #[derive(Clone, Debug)]
@@ -125,6 +151,8 @@ pub struct Settings {
     pub amount: f32,
     pub scratches: Scratches,
     pub dust: Dust,
+    pub stains: Stains,
+    pub bursts: Bursts,
     pub flicker: Flicker,
     pub weave: Weave,
     pub grain: FilmGrain,
@@ -143,6 +171,8 @@ impl Default for Settings {
             amount: 1.0,
             scratches: Scratches { on: true, amount: 1.5, width: 2.0, strength: 0.6, life: 30.0, drift: 25.0, colour: Colour::Mixed },
             dust: Dust { on: true, amount: 5.0, size: 4.0, hairs: 0.4, hair_length: 80.0, colour: Colour::Dark },
+            stains: Stains { on: false, amount: 0.4, size: 150.0, strength: 0.4, life: 2.0, colour: Colour::Dark },
+            bursts: Bursts { strength: 0.4, length: 48.0 },
             flicker: Flicker { on: true, strength: 0.12, speed: 1.0 },
             weave: Weave { on: true, amount: 2.0, speed: 1.0, rotation: 0.05 },
             grain: FilmGrain { on: true, strength: 0.15, size: 2.0, colour: 0.3 },
@@ -156,11 +186,14 @@ impl Default for Settings {
 }
 
 /// Ready-made settings: `light` (a print that has been run a few times), `old` (a very old reel),
-/// `silent` (black and white from the 1920s), `super8` (a home movie) and `none` (everything off).
+/// `35mm` (a clean cinema print), `16mm` (a documentary), `newsreel` (1940s black and white),
+/// `silent` (black and white from the 1920s), `grindhouse` (a battered 1970s colour print),
+/// `super8` (a home movie) and `none` (everything off).
 pub fn preset(name: &str) -> Option<Settings> {
     let mut s = Settings::default();
     match name {
         "light" => {
+            s.bursts.strength = 0.3;
             s.scratches = Scratches { amount: 0.6, strength: 0.35, width: 1.5, life: 40.0, drift: 15.0, ..s.scratches };
             s.dust = Dust { amount: 2.0, size: 3.0, hairs: 0.1, ..s.dust };
             s.flicker.strength = 0.05;
@@ -168,6 +201,7 @@ pub fn preset(name: &str) -> Option<Settings> {
             s.grain.strength = 0.08;
         }
         "old" => {
+            s.stains = Stains { on: true, amount: 0.3, size: 140.0, strength: 0.35, life: 2.0, colour: Colour::Dark };
             s.scratches = Scratches { amount: 4.0, strength: 0.8, width: 2.5, life: 20.0, drift: 40.0, colour: Colour::Mixed, ..s.scratches };
             s.dust = Dust { amount: 25.0, size: 5.0, hairs: 1.5, hair_length: 120.0, colour: Colour::Mixed, ..s.dust };
             s.flicker = Flicker { strength: 0.3, speed: 1.5, ..s.flicker };
@@ -176,7 +210,47 @@ pub fn preset(name: &str) -> Option<Settings> {
             s.tone = Tone { on: true, fade: 0.3, loss: 0.2, tint: Tint::Red, tint_strength: 0.35 };
             s.vignette = Vignette { on: true, strength: 0.3, ..s.vignette };
         }
+        "35mm" => {
+            s.bursts.strength = 0.2;
+            s.scratches = Scratches { amount: 0.15, strength: 0.25, width: 1.5, ..s.scratches };
+            s.dust = Dust { amount: 0.8, size: 2.5, hairs: 0.03, hair_length: 50.0, ..s.dust };
+            s.flicker.strength = 0.03;
+            s.weave = Weave { amount: 0.5, rotation: 0.01, ..s.weave };
+            s.grain = FilmGrain { strength: 0.08, size: 1.5, ..s.grain };
+        }
+        "16mm" => {
+            s.scratches = Scratches { amount: 0.6, strength: 0.4, width: 2.0, ..s.scratches };
+            s.dust = Dust { amount: 4.0, size: 4.5, hairs: 0.3, hair_length: 100.0, ..s.dust };
+            s.flicker.strength = 0.07;
+            s.weave = Weave { amount: 1.8, rotation: 0.04, ..s.weave };
+            s.grain = FilmGrain { strength: 0.18, size: 2.5, colour: 0.25, ..s.grain };
+            s.tone = Tone { on: true, fade: 0.2, loss: 0.15, tint: Tint::Yellow, tint_strength: 0.2 };
+            s.vignette = Vignette { on: true, strength: 0.2, ..s.vignette };
+        }
+        "newsreel" => {
+            s.stains = Stains { on: true, amount: 0.3, size: 120.0, strength: 0.35, life: 2.0, colour: Colour::Mixed };
+            s.scratches = Scratches { amount: 5.0, strength: 0.75, width: 1.8, life: 15.0, drift: 25.0, colour: Colour::Mixed, ..s.scratches };
+            s.dust = Dust { amount: 18.0, size: 4.5, hairs: 0.6, hair_length: 100.0, colour: Colour::Mixed, ..s.dust };
+            s.flicker = Flicker { strength: 0.25, speed: 1.5, ..s.flicker };
+            s.weave = Weave { amount: 3.0, rotation: 0.1, ..s.weave };
+            s.grain = FilmGrain { strength: 0.2, size: 2.5, colour: 0.0, ..s.grain };
+            s.tone = Tone { on: true, fade: 0.1, loss: 1.0, tint: Tint::Sepia, tint_strength: 0.0 };
+            s.vignette = Vignette { on: true, strength: 0.35, ..s.vignette };
+        }
+        "grindhouse" => {
+            s.stains = Stains { on: true, amount: 1.0, size: 200.0, strength: 0.5, life: 3.0, colour: Colour::Mixed };
+            s.bursts = Bursts { strength: 0.8, length: 40.0 };
+            s.scratches = Scratches { amount: 8.0, strength: 0.85, width: 3.0, life: 25.0, drift: 50.0, colour: Colour::Mixed, ..s.scratches };
+            s.dust = Dust { amount: 45.0, size: 6.0, hairs: 2.0, hair_length: 140.0, colour: Colour::Mixed, ..s.dust };
+            s.flicker = Flicker { strength: 0.25, speed: 1.5, ..s.flicker };
+            s.weave = Weave { amount: 4.5, rotation: 0.15, ..s.weave };
+            s.grain = FilmGrain { strength: 0.22, size: 2.5, colour: 0.25, ..s.grain };
+            s.tone = Tone { on: true, fade: 0.25, loss: 0.15, tint: Tint::Red, tint_strength: 0.75 };
+            s.vignette = Vignette { on: true, strength: 0.4, ..s.vignette };
+        }
         "silent" => {
+            s.stains = Stains { on: true, amount: 0.6, size: 160.0, strength: 0.4, life: 2.0, colour: Colour::Mixed };
+            s.bursts.strength = 0.6;
             s.scratches = Scratches { amount: 5.0, strength: 0.7, width: 2.5, life: 25.0, drift: 40.0, colour: Colour::Mixed, ..s.scratches };
             s.dust = Dust { amount: 30.0, size: 5.0, hairs: 1.2, hair_length: 120.0, colour: Colour::Mixed, ..s.dust };
             s.flicker = Flicker { strength: 0.4, speed: 2.0, ..s.flicker };
@@ -186,6 +260,7 @@ pub fn preset(name: &str) -> Option<Settings> {
             s.vignette = Vignette { on: true, strength: 0.65, size: 0.35, softness: 0.65 };
         }
         "super8" => {
+            s.stains = Stains { on: true, amount: 0.15, size: 160.0, strength: 0.3, life: 2.0, colour: Colour::Dark };
             s.scratches = Scratches { amount: 0.8, strength: 0.4, width: 2.5, ..s.scratches };
             s.dust = Dust { amount: 5.0, size: 6.0, hairs: 0.5, hair_length: 150.0, ..s.dust };
             s.flicker = Flicker { strength: 0.15, ..s.flicker };
@@ -196,7 +271,7 @@ pub fn preset(name: &str) -> Option<Settings> {
         }
         "none" => {
             (s.scratches.on, s.dust.on, s.flicker.on, s.weave.on) = (false, false, false, false);
-            (s.grain.on, s.tone.on, s.vignette.on) = (false, false, false);
+            (s.stains.on, s.grain.on, s.tone.on, s.vignette.on) = (false, false, false, false);
         }
         "default" => {}
         _ => return None,
@@ -355,28 +430,33 @@ pub fn render(input: Image, out: &mut [[f32; 4]], out_rect: Rect, frame: Rect, t
         if let Some(grain) = &grain {
             grain.apply(row, line);
         }
-        for (i, px) in line.iter_mut().enumerate() {
-            let [qx, qy] = film(fx0 + i as f32, fy);
-            let mut v = *px;
-            if let Some(tone) = &tone {
-                tone.apply(&mut v);
-            }
-            for m in &near {
+        if let Some(tone) = &tone {
+            line.iter_mut().for_each(|px| tone.apply(px));
+        }
+        // Film positions go up by `cos` a pixel, so only these pixels can be inside a mark's box;
+        // one more on each side for rounding.
+        let start = film(fx0, fy)[0];
+        for m in near {
+            let first = (((m.bbox[0] - start) / cos).floor() - 1.0).max(0.0) as usize;
+            let last = (((m.bbox[2] - start) / cos).ceil() + 2.0).clamp(0.0, line.len() as f32) as usize;
+            for (i, px) in line.iter_mut().enumerate().take(last).skip(first) {
+                let [qx, qy] = film(fx0 + i as f32, fy);
                 let c = m.cover(qx, qy);
                 if c > 0.0 {
-                    let t = m.target * v[3];
-                    for ch in &mut v[..3] {
-                        *ch += (t - *ch) * c;
+                    let alpha = px[3];
+                    for (ch, t) in px.iter_mut().zip(m.target) {
+                        *ch += (t * alpha - *ch) * c;
                     }
                 }
             }
-            let gain = vignette.as_ref().map_or(gain, |vg| gain * vg.light(fx0 + i as f32, fy));
-            if gain != 1.0 {
-                for ch in &mut v[..3] {
+        }
+        if gain != 1.0 || vignette.is_some() {
+            for (i, px) in line.iter_mut().enumerate() {
+                let gain = vignette.as_ref().map_or(gain, |vg| gain * vg.light(fx0 + i as f32, fy));
+                for ch in &mut px[..3] {
                     *ch *= gain;
                 }
             }
-            *px = v;
         }
     });
 }

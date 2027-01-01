@@ -12,9 +12,11 @@ damage-test seq <input> <folder> <frames> [name=value ...]     one PNG per frame
 damage-test sheet <input> <out.png> <frames> [name=value ...]  frames side by side, 4 to a row
 damage-test time <input> <runs> [name=value ...]
 
-names: preset (light, old, silent, super8, none), seed, amount, shrink (1, 2, 3...: render smaller, as a host's preview does),
+names: preset (light, old, 35mm, 16mm, newsreel, silent, grindhouse, super8, none), seed, amount, shrink (1, 2, 3...: render smaller, as a host's preview does),
   scratches, scratch.amount, scratch.width, scratch.strength, scratch.life, scratch.drift, scratch.colour,
   dust, dust.amount, dust.size, dust.hairs, dust.hair_length, dust.colour,
+  stains, stains.amount, stains.size, stains.strength, stains.life, stains.colour,
+  bursts.strength, bursts.length,
   flicker, flicker.strength, flicker.speed, weave, weave.amount, weave.speed, weave.rotation,
   grain, grain.strength, grain.size, grain.colour (0 to 1),
   tone, tone.fade, tone.loss, tone.tint (red, yellow, sepia, blue), tone.tint_strength,
@@ -112,7 +114,7 @@ fn set(s: &mut Settings, name: &str, v: &str) -> Res<()> {
     let num = || -> Res<f32> { Ok(v.parse()?) };
     let on = || -> Res<bool> { Ok(v != "0" && v != "off") };
     match name {
-        "preset" => *s = Settings { scale: s.scale, threads: s.threads, ..preset(v).ok_or("presets: light, default, old, silent, super8, none")? },
+        "preset" => *s = Settings { scale: s.scale, threads: s.threads, ..preset(v).ok_or("presets: light, default, old, 35mm, 16mm, newsreel, silent, grindhouse, super8, none")? },
         "seed" => s.seed = v.parse()?,
         "amount" => s.amount = num()?,
         "scratches" => s.scratches.on = on()?,
@@ -128,6 +130,14 @@ fn set(s: &mut Settings, name: &str, v: &str) -> Res<()> {
         "dust.hairs" => s.dust.hairs = num()?,
         "dust.hair_length" => s.dust.hair_length = num()?,
         "dust.colour" => s.dust.colour = colour(v)?,
+        "stains" => s.stains.on = on()?,
+        "stains.amount" => s.stains.amount = num()?,
+        "stains.size" => s.stains.size = num()?,
+        "stains.strength" => s.stains.strength = num()?,
+        "stains.life" => s.stains.life = num()?,
+        "stains.colour" => s.stains.colour = colour(v)?,
+        "bursts.strength" => s.bursts.strength = num()?,
+        "bursts.length" => s.bursts.length = num()?,
         "flicker" => s.flicker.on = on()?,
         "flicker.strength" => s.flicker.strength = num()?,
         "flicker.speed" => s.flicker.speed = num()?,

@@ -64,6 +64,20 @@ pub fn noise(x: f64, k: u64) -> f32 {
     at(i) + (at(i + 1) - at(i)) * s
 }
 
+/// Smooth noise over an area, -1 to 1.
+pub fn noise2(x: f32, y: f32, k: u64) -> f32 {
+    let (i, j) = (x.floor(), y.floor());
+    let smooth = |t: f32| t * t * (3.0 - 2.0 * t);
+    let (s, t) = (smooth(x - i), smooth(y - j));
+    let (i, j) = (i as i64, j as i64);
+    let row = |j: i64| {
+        let k = key(&[k, frame(j)]);
+        let at = |i: i64| unit(bits(k, i)) * 2.0 - 1.0;
+        at(i) + (at(i + 1) - at(i)) * s
+    };
+    row(j) + (row(j + 1) - row(j)) * t
+}
+
 /// Noise with some finer detail on top, still about -1 to 1.
 pub fn fbm(x: f64, k: u64) -> f32 {
     0.65 * noise(x, k) + 0.35 * noise(x * 2.03 + 17.0, k ^ 0x5bd1_e995)
