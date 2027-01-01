@@ -15,8 +15,9 @@ processor, so it needs no particular graphics card.
 
 ## Install
 
-There is no ready-made download yet, so build it first (see below). Then close your video program and copy the whole
-`WornReel.ofx.bundle` folder to:
+Download the file for your system from the
+[latest release](https://github.com/daxzio/worn-reel/releases/latest) and unpack it, or build it yourself (see below).
+Then close your video program and copy the whole `WornReel.ofx.bundle` folder to:
 
 - **Windows:** `C:\Program Files\Common Files\OFX\Plugins`
 - **Linux:** `/usr/OFX/Plugins`
