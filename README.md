@@ -40,8 +40,9 @@ Add **Worn Reel** to a clip, from the **Stylize** group, and pick a **Preset**:
 | Grindhouse | A battered 1970s colour print |
 | Super 8 | A home movie, 4:3 frame, 18 frames a second |
 
-A preset fills in every control except **Seed** and **Overall Amount**. The menu then goes back to "Choose a preset",
-so you can pick the same one again. Every kind of damage has its own group of controls below it.
+A preset fills in every control except **Seed** and **Overall Amount**. Changing one of them afterwards puts the menu
+back to "Choose a preset", so you can pick the same one again. FilmCraft does not do that for sliders: there, pick
+another preset first. Every kind of damage has its own group of controls below it.
 
 - **Overall Amount** scales all the damage at once, but not the film frame or film speed.
 - **Seed** gives a different, equally random version. The damage follows the clip's own frame numbers, so two clips

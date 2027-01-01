@@ -46,8 +46,9 @@ const NO_PRESET: &CStr = c"Choose a preset";
 
 enum Kind {
     Group,
-    /// Fills in the sliders when the user picks something, then goes back to [`NO_PRESET`]. So it
-    /// never names a preset the sliders have moved away from, and an undo can't apply one again.
+    /// Fills in the sliders when the user picks something, and goes back to [`NO_PRESET`] when one
+    /// of them is changed. Not every host tells of each change, so it can name a preset that was
+    /// adjusted: only the sliders count when drawing.
     Preset,
     Seed,
     /// A slider. `unit` is the shown value for 1 in `damage-core` (100 for a percentage).
@@ -536,16 +537,33 @@ impl Drop for Img<'_> {
 
 // ---- actions ---------------------------------------------------------------------------------
 
-/// The user changed a control: if it is the Preset menu, fill in the others.
+/// Presets fill in every control in a group, but not Seed and Overall Amount.
+fn from_preset(c: &&Control) -> bool {
+    !c.group.is_empty()
+}
+
+/// The user changed a control: if it is the Preset menu, fill in the others. If it is one that a
+/// preset fills in, the settings are no longer the preset's, so the menu stops naming it.
 unsafe fn changed(s: &Suites, effect: Effect, in_args: Props) -> Status {
     unsafe {
-        if s.get_string(in_args, c"OfxPropName").as_deref() != Some("preset") || s.get_string(in_args, c"OfxPropChangeReason").is_some_and(|r| r != "OfxChangeUserEdited") {
+        let Some(name) = s.get_string(in_args, c"OfxPropName") else { return REPLY_DEFAULT };
+        let filled_in = controls().any(|c| from_preset(&c) && c.id.to_str() == Ok(name.as_str()));
+        if !(name == "preset" || filled_in) || s.get_string(in_args, c"OfxPropChangeReason").is_some_and(|r| r != "OfxChangeUserEdited") {
             return REPLY_DEFAULT;
         }
-        let Some(menu) = param(s, effect, c"preset") else { return FAILED };
+        // Losing track of the menu must not get in the way of the other controls.
+        let lost = if filled_in { REPLY_DEFAULT } else { FAILED };
+        let Some(menu) = param(s, effect, c"preset") else { return lost };
         let mut picked: c_int = 0;
         if (s.param.get_value_at_time)(menu, 0.0, &raw mut picked) != OK {
-            return FAILED;
+            return lost;
+        }
+        if filled_in {
+            if picked == 0 {
+                return REPLY_DEFAULT;
+            }
+            (s.param.set_value)(menu, 0 as c_int);
+            return OK;
         }
         let preset = usize::try_from(picked).ok().and_then(|i| PRESETS.get(i.checked_sub(1)?)).and_then(|(_, name)| damage_core::preset(name));
         let Some(preset) = preset else { return REPLY_DEFAULT };
@@ -555,7 +573,7 @@ unsafe fn changed(s: &Suites, effect: Effect, in_args: Props) -> Status {
         }
         // One undo step for all of it, in hosts that group changes.
         (s.param.edit_begin)(set, c"Preset".as_ptr());
-        for c in controls().filter(|c| !c.group.is_empty()) {
+        for c in controls().filter(from_preset) {
             let Some(p) = param(s, effect, c.id) else { continue };
             // Each value has the type its parameter kind takes, as in `settings`.
             match c.kind {
@@ -565,7 +583,6 @@ unsafe fn changed(s: &Suites, effect: Effect, in_args: Props) -> Status {
                 Kind::Group | Kind::Preset | Kind::Seed => OK,
             };
         }
-        (s.param.set_value)(menu, 0 as c_int);
         (s.param.edit_end)(set);
     }
     OK
@@ -751,8 +768,21 @@ mod tests {
             assert_eq!(pick(&effect, "preset", i as c_int + 1, "OfxChangeUserEdited"), OK);
             let want = Settings { seed: 77, amount: 0.4, threads: 1, ..wanted };
             assert_eq!(drawn(&effect), format!("{want:?}"), "{name}");
-            assert_eq!(effect.get("preset"), Some(0.0), "the menu goes back");
+            assert_eq!(effect.get("preset"), Some(f64::from(i as c_int + 1)), "the menu keeps its name");
         }
+    }
+
+    #[test]
+    fn the_menu_stops_naming_a_preset_that_was_changed() {
+        let effect = described();
+        assert_eq!(pick(&effect, "preset", 3, "OfxChangeUserEdited"), OK);
+        for (control, reason) in [("seed", "OfxChangeUserEdited"), ("amount", "OfxChangeUserEdited"), ("dustAmount", "OfxChangePluginEdited")] {
+            assert_eq!(pick(&effect, control, 5, reason), REPLY_DEFAULT, "{control} {reason}");
+            assert_eq!(effect.get("preset"), Some(3.0), "{control} {reason}");
+        }
+        assert_eq!(pick(&effect, "dustAmount", 7, "OfxChangeUserEdited"), OK);
+        assert_eq!(effect.get("preset"), Some(0.0));
+        assert_eq!(effect.get("dustAmount"), Some(7.0), "the change itself stays");
     }
 
     #[test]
@@ -761,12 +791,12 @@ mod tests {
         effect.set("dustAmount", 123.0);
         let before = drawn(&effect);
         for (menu, entry, reason) in [
+            ("dustColour", 0, "OfxChangeUserEdited"),
             ("preset", 0, "OfxChangeUserEdited"),
             ("preset", 99, "OfxChangeUserEdited"),
             ("preset", -1, "OfxChangeUserEdited"),
             ("preset", 3, "OfxChangePluginEdited"),
             ("preset", 3, "OfxChangeTime"),
-            ("dustColour", 0, "OfxChangeUserEdited"),
         ] {
             assert_eq!(pick(&effect, menu, entry, reason), REPLY_DEFAULT, "{menu} {entry} {reason}");
             assert_eq!(drawn(&effect), before, "{menu} {entry} {reason}");
