@@ -19,6 +19,11 @@ pub const fn frame(f: i64) -> u64 {
     f.cast_unsigned()
 }
 
+/// 64 random bits for place `i` in a row with its own key. Quicker than [`key`], for every pixel.
+pub const fn bits(k: u64, i: i64) -> u64 {
+    mix(k.wrapping_add(frame(i).wrapping_mul(GOLDEN)))
+}
+
 /// 0 to 1 (1 excluded), from a key.
 pub fn unit(k: u64) -> f32 {
     // 24 bits fit an f32 exactly.

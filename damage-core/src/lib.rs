@@ -1,14 +1,17 @@
 //! Film Damage. Picture maths only: no plugin code, no files.
 //!
-//! Makes a clean picture look like a worn film print: vertical scratches, dust and hairs, flicker
-//! and gate weave. Everything random comes from the seed, the frame number and the position, so
+//! Makes a clean picture look like a worn film print: vertical scratches, dust and hairs, flicker,
+//! gate weave, grain, faded colour and dark corners. Everything random comes from the seed, the frame number and the position, so
 //! any frame renders the same, in any order, whole or in pieces.
 #![forbid(unsafe_code)]
 
+mod grain;
+mod light;
 mod marks;
 mod par;
 pub mod rng;
 
+use grain::Grain;
 use marks::Mark;
 use rng::{Stream, fbm, frame, key};
 
@@ -29,7 +32,7 @@ pub struct Scratches {
     pub width: f32,
     /// 0 to 1.
     pub strength: f32,
-    /// How many frames one lasts, on average.
+    /// How many frames one lasts, on average. Keep it the same for the whole clip.
     pub life: f32,
     /// How far one wanders sideways over its life.
     pub drift: f32,
@@ -54,7 +57,7 @@ pub struct Flicker {
     pub on: bool,
     /// 0 to 1: how far the brightness swings.
     pub strength: f32,
-    /// 1 is normal.
+    /// 1 is normal. Keep it the same for the whole clip: it scales the time since frame 0.
     pub speed: f32,
 }
 
@@ -63,10 +66,56 @@ pub struct Weave {
     pub on: bool,
     /// How far the picture moves, in pixels.
     pub amount: f32,
-    /// 1 is normal.
+    /// 1 is normal. Keep it the same for the whole clip: it scales the time since frame 0.
     pub speed: f32,
     /// How far the picture turns, in degrees.
     pub rotation: f32,
+}
+
+/// Film grain.
+#[derive(Clone, Debug)]
+pub struct FilmGrain {
+    pub on: bool,
+    /// 0 to 1.
+    pub strength: f32,
+    /// Size of a grain. 1 is a new value on every pixel.
+    pub size: f32,
+    /// 0 to 1: from grey grain to a different grain in each colour.
+    pub colour: f32,
+}
+
+/// What a faded print's colour has turned to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tint {
+    /// Colour film that has lost its cyan dye.
+    Red,
+    Yellow,
+    Sepia,
+    Blue,
+}
+
+/// Faded colour. Each strength is 0 to 1.
+#[derive(Clone, Debug)]
+pub struct Tone {
+    pub on: bool,
+    /// Greyer blacks and duller whites.
+    pub fade: f32,
+    /// 1 is black and white.
+    pub loss: f32,
+    pub tint: Tint,
+    pub tint_strength: f32,
+}
+
+/// Dark corners.
+#[derive(Clone, Debug)]
+pub struct Vignette {
+    pub on: bool,
+    /// 0 to 1: how dark the corners get.
+    pub strength: f32,
+    /// How far out it starts: 0 is the middle, 1 the corners.
+    pub size: f32,
+    /// How far it takes to reach full strength, on the same scale.
+    pub softness: f32,
 }
 
 #[derive(Clone, Debug)]
@@ -78,6 +127,9 @@ pub struct Settings {
     pub dust: Dust,
     pub flicker: Flicker,
     pub weave: Weave,
+    pub grain: FilmGrain,
+    pub tone: Tone,
+    pub vignette: Vignette,
     /// Size of this picture compared with the full-size one (half-size preview: 0.5).
     pub scale: f32,
     pub threads: usize,
@@ -93,14 +145,18 @@ impl Default for Settings {
             dust: Dust { on: true, amount: 5.0, size: 4.0, hairs: 0.4, hair_length: 80.0, colour: Colour::Dark },
             flicker: Flicker { on: true, strength: 0.12, speed: 1.0 },
             weave: Weave { on: true, amount: 2.0, speed: 1.0, rotation: 0.05 },
+            grain: FilmGrain { on: true, strength: 0.15, size: 2.0, colour: 0.3 },
+            // Off at first, as they change how the whole picture is graded.
+            tone: Tone { on: false, fade: 0.3, loss: 0.2, tint: Tint::Red, tint_strength: 0.3 },
+            vignette: Vignette { on: false, strength: 0.4, size: 0.4, softness: 0.7 },
             scale: 1.0,
             threads,
         }
     }
 }
 
-/// Ready-made settings: `light` (a print that has been run a few times), `old` (a very old reel)
-/// and `none` (everything off).
+/// Ready-made settings: `light` (a print that has been run a few times), `old` (a very old reel),
+/// `silent` (black and white from the 1920s), `super8` (a home movie) and `none` (everything off).
 pub fn preset(name: &str) -> Option<Settings> {
     let mut s = Settings::default();
     match name {
@@ -109,14 +165,39 @@ pub fn preset(name: &str) -> Option<Settings> {
             s.dust = Dust { amount: 2.0, size: 3.0, hairs: 0.1, ..s.dust };
             s.flicker.strength = 0.05;
             s.weave = Weave { amount: 0.8, rotation: 0.02, ..s.weave };
+            s.grain.strength = 0.08;
         }
         "old" => {
             s.scratches = Scratches { amount: 4.0, strength: 0.8, width: 2.5, life: 20.0, drift: 40.0, colour: Colour::Mixed, ..s.scratches };
             s.dust = Dust { amount: 25.0, size: 5.0, hairs: 1.5, hair_length: 120.0, colour: Colour::Mixed, ..s.dust };
             s.flicker = Flicker { strength: 0.3, speed: 1.5, ..s.flicker };
             s.weave = Weave { amount: 4.0, rotation: 0.15, ..s.weave };
+            s.grain = FilmGrain { strength: 0.2, size: 2.5, colour: 0.2, ..s.grain };
+            s.tone = Tone { on: true, fade: 0.3, loss: 0.2, tint: Tint::Red, tint_strength: 0.35 };
+            s.vignette = Vignette { on: true, strength: 0.3, ..s.vignette };
         }
-        "none" => (s.scratches.on, s.dust.on, s.flicker.on, s.weave.on) = (false, false, false, false),
+        "silent" => {
+            s.scratches = Scratches { amount: 5.0, strength: 0.7, width: 2.5, life: 25.0, drift: 40.0, colour: Colour::Mixed, ..s.scratches };
+            s.dust = Dust { amount: 30.0, size: 5.0, hairs: 1.2, hair_length: 120.0, colour: Colour::Mixed, ..s.dust };
+            s.flicker = Flicker { strength: 0.4, speed: 2.0, ..s.flicker };
+            s.weave = Weave { amount: 5.0, rotation: 0.2, ..s.weave };
+            s.grain = FilmGrain { strength: 0.2, size: 2.5, colour: 0.0, ..s.grain };
+            s.tone = Tone { on: true, fade: 0.25, loss: 1.0, tint: Tint::Sepia, tint_strength: 0.5 };
+            s.vignette = Vignette { on: true, strength: 0.65, size: 0.35, softness: 0.65 };
+        }
+        "super8" => {
+            s.scratches = Scratches { amount: 0.8, strength: 0.4, width: 2.5, ..s.scratches };
+            s.dust = Dust { amount: 5.0, size: 6.0, hairs: 0.5, hair_length: 150.0, ..s.dust };
+            s.flicker = Flicker { strength: 0.15, ..s.flicker };
+            s.weave = Weave { amount: 4.0, rotation: 0.1, ..s.weave };
+            s.grain = FilmGrain { strength: 0.22, size: 3.0, colour: 0.25, ..s.grain };
+            s.tone = Tone { on: true, fade: 0.35, loss: 0.1, tint: Tint::Yellow, tint_strength: 0.5 };
+            s.vignette = Vignette { on: true, strength: 0.5, ..s.vignette };
+        }
+        "none" => {
+            (s.scratches.on, s.dust.on, s.flicker.on, s.weave.on) = (false, false, false, false);
+            (s.grain.on, s.tone.on, s.vignette.on) = (false, false, false);
+        }
         "default" => {}
         _ => return None,
     }
@@ -237,6 +318,9 @@ pub fn render(input: Image, out: &mut [[f32; 4]], out_rect: Rect, frame: Rect, t
     let shift = shift(s, time, f);
     let gain = gain(s, time, f);
     let marks = marks::marks(s, w, h, f);
+    let grain = Grain::new(s, out_rect, frame, f);
+    let tone = light::Tone::new(s);
+    let vignette = light::Vignette::new(s, frame);
     let (cx, cy) = (0.5 * w, 0.5 * h);
     let (sin, cos) = shift.map_or((0.0, 1.0), |sh| sh.turn.sin_cos());
 
@@ -261,10 +345,22 @@ pub fn render(input: Image, out: &mut [[f32; 4]], out_rect: Rect, frame: Rect, t
         let near: Vec<&Mark> = marks.iter().filter(|m| m.bbox[1] <= bottom && m.bbox[3] >= top).collect();
         for (i, px) in line.iter_mut().enumerate() {
             let [qx, qy] = film(fx0 + i as f32, fy);
-            let mut v = match shift {
+            *px = match shift {
                 None => input.at(out_rect.x + i as i32, y),
                 Some(_) => sample(&input, qx - 0.5, qy - 0.5, frame),
             };
+        }
+        // In the order it happens: grain in the picture, dyes that fade, dirt and scratches on the
+        // film, and last the projector's light.
+        if let Some(grain) = &grain {
+            grain.apply(row, line);
+        }
+        for (i, px) in line.iter_mut().enumerate() {
+            let [qx, qy] = film(fx0 + i as f32, fy);
+            let mut v = *px;
+            if let Some(tone) = &tone {
+                tone.apply(&mut v);
+            }
             for m in &near {
                 let c = m.cover(qx, qy);
                 if c > 0.0 {
@@ -274,6 +370,7 @@ pub fn render(input: Image, out: &mut [[f32; 4]], out_rect: Rect, frame: Rect, t
                     }
                 }
             }
+            let gain = vignette.as_ref().map_or(gain, |vg| gain * vg.light(fx0 + i as f32, fy));
             if gain != 1.0 {
                 for ch in &mut v[..3] {
                     *ch *= gain;

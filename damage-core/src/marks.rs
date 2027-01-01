@@ -14,7 +14,7 @@ fn line_cover(d: f32, half: f32) -> f32 {
     if half >= 0.5 { (half + 0.5 - d).clamp(0.0, 1.0) } else { (1.0 - d).clamp(0.0, 1.0) * 2.0 * half }
 }
 
-fn smoothstep(lo: f32, hi: f32, v: f32) -> f32 {
+pub fn smoothstep(lo: f32, hi: f32, v: f32) -> f32 {
     let t = ((v - lo) / (hi - lo)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
@@ -104,12 +104,25 @@ fn segment_distance(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
     (apx - t * abx).hypot(apy - t * aby)
 }
 
-/// Something that comes and goes over time, worked out from the frame number alone.
+/// Each appearance starts and ends somewhere in these parts of its slot.
+const START: (f32, f32) = (0.0, 0.3);
+const END: (f32, f32) = (0.7, 1.0);
+/// How much of its slot an appearance fills, on average.
+const FILL: f32 = 0.5 * (END.0 + END.1 - START.0 - START.1);
+/// Slot lengths vary this much around the middle one.
+const SPREAD: (f32, f32) = (0.6, 1.4);
+/// Average slot length over all appearances, for a middle one of 1: (1.4 - 0.6) / ln(1.4 / 0.6).
+/// It is below 1 because short slots come round more often.
+const MEAN_LENGTH: f32 = 0.944;
+
+/// Something that comes and goes over time, worked out from the frame number alone. One lasts
+/// `life` frames on average. `life` must stay the same for the whole clip: a change moves every
+/// slot since frame 0.
 /// Returns the stream for this appearance and how far through it the frame is (0 to 1), or `None`
 /// while the slot is empty.
 fn appearance(seed: u64, kind: u64, slot: u64, life: f32, chance: f32, f: i64) -> Option<(Stream, f32)> {
     let mut r = Stream::new(key(&[seed, kind, slot]));
-    let length = f64::from((life * r.range(0.6, 1.4)).max(1.0));
+    let length = f64::from((life / (FILL * MEAN_LENGTH) * r.range(SPREAD.0, SPREAD.1)).max(1.0));
     let pos = f as f64 + f64::from(r.draw()) * length;
     let epoch = (pos / length).floor();
     let mut r = Stream::new(key(&[seed, kind, slot, frame(epoch as i64)]));
@@ -117,7 +130,7 @@ fn appearance(seed: u64, kind: u64, slot: u64, life: f32, chance: f32, f: i64) -
         return None;
     }
     // Not every appearance fills its whole slot.
-    let (start, end) = (r.range(0.0, 0.3), r.range(0.7, 1.0));
+    let (start, end) = (r.range(START.0, START.1), r.range(END.0, END.1));
     let u = (pos / length - epoch) as f32;
     (start..end).contains(&u).then_some((r, (u - start) / (end - start)))
 }
@@ -128,8 +141,8 @@ fn slots(amount: f32) -> (u64, f32) {
         return (0, 0.0);
     }
     let n = (amount * 2.0).ceil().max(1.0);
-    // The 0.15 of each slot left empty (see `appearance`) is made up here.
-    (n as u64, (amount / n / 0.775).min(1.0))
+    // The part of each slot left empty (see `appearance`) is made up here.
+    (n as u64, (amount / n / FILL).min(1.0))
 }
 
 /// Every mark on frame `f`, for a frame `w` by `h` pixels.

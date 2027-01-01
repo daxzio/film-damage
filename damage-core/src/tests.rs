@@ -22,7 +22,14 @@ fn busy() -> Settings {
     s.dust.hair_length = 40.0;
     s.weave.amount = 3.0;
     s.weave.rotation = 0.5;
+    (s.tone.on, s.vignette.on) = (true, true);
     s
+}
+
+/// Everything off.
+fn off(s: &mut Settings) {
+    (s.scratches.on, s.dust.on, s.flicker.on, s.weave.on) = (false, false, false, false);
+    (s.grain.on, s.tone.on, s.vignette.on) = (false, false, false);
 }
 
 fn frame() -> Rect {
@@ -98,7 +105,7 @@ fn a_frame_away_from_the_origin_gives_the_same_picture() {
 fn everything_off_leaves_the_picture_unchanged() {
     let pic = picture();
     let mut s = busy();
-    (s.scratches.on, s.dust.on, s.flicker.on, s.weave.on) = (false, false, false, false);
+    off(&mut s);
     assert_eq!(whole(&pic, 3.0, &s), pic);
 }
 
@@ -114,16 +121,19 @@ fn each_control_at_zero_leaves_the_picture_unchanged() {
     let pic = picture();
     let only = |f: &dyn Fn(&mut Settings)| {
         let mut s = busy();
-        (s.scratches.on, s.dust.on, s.flicker.on, s.weave.on) = (false, false, false, false);
+        off(&mut s);
         f(&mut s);
         s
     };
-    let cases: [(&str, Settings); 5] = [
+    let cases: [(&str, Settings); 8] = [
         ("scratch strength", only(&|s| (s.scratches.on, s.scratches.strength) = (true, 0.0))),
         ("scratch amount", only(&|s| (s.scratches.on, s.scratches.amount) = (true, 0.0))),
         ("dust and hair amounts", only(&|s| (s.dust.on, s.dust.amount, s.dust.hairs) = (true, 0.0, 0.0))),
         ("flicker strength", only(&|s| (s.flicker.on, s.flicker.strength) = (true, 0.0))),
         ("weave amount and rotation", only(&|s| (s.weave.on, s.weave.amount, s.weave.rotation) = (true, 0.0, 0.0))),
+        ("grain strength", only(&|s| (s.grain.on, s.grain.strength) = (true, 0.0))),
+        ("colour strengths", only(&|s| s.tone = Tone { on: true, fade: 0.0, loss: 0.0, tint: Tint::Sepia, tint_strength: 0.0 })),
+        ("vignette strength", only(&|s| (s.vignette.on, s.vignette.strength) = (true, 0.0))),
     ];
     for (name, s) in cases {
         assert_eq!(whole(&pic, 5.0, &s), pic, "{name}");
@@ -133,9 +143,10 @@ fn each_control_at_zero_leaves_the_picture_unchanged() {
 #[test]
 fn each_group_alone_changes_the_picture() {
     let pic = picture();
-    for group in 0..4 {
+    for group in 0..7 {
         let mut s = busy();
         (s.scratches.on, s.dust.on, s.flicker.on, s.weave.on) = (group == 0, group == 1, group == 2, group == 3);
+        (s.grain.on, s.tone.on, s.vignette.on) = (group == 4, group == 5, group == 6);
         let changed = (0..20).any(|t| whole(&pic, f64::from(t), &s) != pic);
         assert!(changed, "group {group}");
     }
@@ -201,4 +212,186 @@ fn average_counts_are_about_right() {
     assert!((1.5..2.5).contains(&per(lines)), "scratches {}", per(lines));
     assert!((8.5..11.5).contains(&per(specks)), "specks {}", per(specks));
     assert!((0.6..1.4).contains(&per(hairs)), "hairs {}", per(hairs));
+}
+
+#[test]
+fn scratches_match_their_amount_and_life() {
+    for life in [10.0f32, 30.0, 100.0] {
+        let (mut shown, mut started, mut frames) = (0, 0, 0);
+        for seed in 0..100 {
+            let mut s = Settings { seed, ..Settings::default() };
+            s.dust.on = false;
+            (s.scratches.amount, s.scratches.life) = (2.0, life);
+            let mut before: Vec<u32> = Vec::new();
+            for f in 0..3000 {
+                // The phase of its bend stays the same for a scratch's whole life.
+                let now: Vec<u32> = marks::marks(&s, 1000.0, 800.0, f)
+                    .iter()
+                    .filter_map(|m| if let marks::Shape::Line { bend, .. } = &m.shape { Some(bend[2].to_bits()) } else { None })
+                    .collect();
+                shown += now.len();
+                started += now.iter().filter(|id| !before.contains(id)).count();
+                frames += 1;
+                before = now;
+            }
+        }
+        let (on_screen, lasts) = (shown as f32 / frames as f32, shown as f32 / started as f32);
+        assert!((on_screen - 2.0).abs() < 0.08, "life {life}: {on_screen} on screen, not 2");
+        assert!((lasts / life - 1.0).abs() < 0.05, "life {life}: lasts {lasts}");
+    }
+}
+
+/// Only grain, on a flat picture of this brightness: each pixel's change.
+fn grain_on(level: f32, w: usize, h: usize, s: &Settings) -> Vec<[f32; 3]> {
+    let r = Rect::new(0, 0, w, h);
+    let pic = vec![[level, level, level, 1.0]; w * h];
+    let mut out = pic.clone();
+    render(Image { pixels: &pic, rect: r }, &mut out, r, r, 3.0, s);
+    out.iter().map(|p| [p[0] - level, p[1] - level, p[2] - level]).collect()
+}
+
+fn grain_only(strength: f32, size: f32, colour: f32) -> Settings {
+    let mut s = Settings { threads: 2, seed: 5, ..Settings::default() };
+    off(&mut s);
+    s.grain = FilmGrain { on: true, strength, size, colour };
+    s
+}
+
+/// Average and standard deviation.
+fn spread(v: impl Iterator<Item = f32> + Clone) -> (f32, f32) {
+    let n = v.clone().count() as f32;
+    let mean = v.clone().sum::<f32>() / n;
+    (mean, (v.map(|x| (x - mean) * (x - mean)).sum::<f32>() / n).sqrt())
+}
+
+#[test]
+fn grain_is_as_strong_as_asked_whatever_its_size_and_colour() {
+    for size in [1.0, 2.0, 5.0, 10.0] {
+        for colour in [0.0, 0.3, 1.0] {
+            let g = grain_on(0.5, 400, 400, &grain_only(0.2, size, colour));
+            for c in 0..3 {
+                let (mean, sd) = spread(g.iter().map(|p| p[c]));
+                assert!(mean.abs() < 0.004, "size {size}, colour {colour}: brightness moved by {mean}");
+                assert!((sd / 0.04 - 1.0).abs() < 0.08, "size {size}, colour {colour}: {sd}, not 0.04");
+            }
+        }
+    }
+}
+
+#[test]
+fn grain_colour_goes_from_grey_to_separate() {
+    let grey = grain_on(0.5, 200, 200, &grain_only(0.2, 2.0, 0.0));
+    assert!(grey.iter().all(|p| p[0] == p[1] && p[1] == p[2]));
+    let own = grain_on(0.5, 200, 200, &grain_only(0.2, 2.0, 1.0));
+    let (_, apart) = spread(own.iter().map(|p| p[0] - p[1]));
+    assert!((apart / (0.04 * 2f32.sqrt()) - 1.0).abs() < 0.1, "{apart}");
+}
+
+#[test]
+fn grain_leaves_black_white_and_clear_alone() {
+    let s = grain_only(1.0, 2.0, 0.3);
+    for level in [0.0, 1.0, 4.0] {
+        assert!(grain_on(level, 60, 60, &s).iter().flatten().all(|d| *d == 0.0), "{level}");
+    }
+    let r = Rect::new(0, 0, 60, 60);
+    let clear = vec![[0.0; 4]; 3600];
+    let mut out = vec![[1.0; 4]; 3600];
+    render(Image { pixels: &clear, rect: r }, &mut out, r, r, 3.0, &s);
+    assert_eq!(out, clear);
+    // Never darker than black.
+    assert!(grain_on(0.02, 60, 60, &s).iter().flatten().all(|d| *d >= -0.02 - 1e-6));
+}
+
+#[test]
+fn a_small_preview_has_the_grain_of_the_full_size_made_smaller() {
+    for size in [1.0, 2.0, 6.0] {
+        let s = grain_only(0.2, size, 0.0);
+        let full = grain_on(0.5, 400, 400, &s);
+        for n in [2usize, 4] {
+            let w = 400 / n;
+            let shrunk: Vec<f32> = (0..w * w).map(|i| (0..n * n).map(|j| full[(i / w * n + j / n) * 400 + i % w * n + j % n][0]).sum::<f32>() / (n * n) as f32).collect();
+            let preview = grain_on(0.5, w, w, &Settings { scale: 1.0 / n as f32, ..s.clone() });
+            let (want, got) = (spread(shrunk.iter().copied()).1, spread(preview.iter().map(|p| p[0])).1);
+            assert!((got / want - 1.0).abs() < 0.12, "size {size}, 1/{n}: {got}, not {want}");
+            // And about as coarse: neighbours are nearly as alike. Fine grain comes out a little
+            // finer in a preview, as its blur is less than a pixel there.
+            let alike = |v: &[f32]| v.chunks(w).flat_map(|r| r.windows(2)).map(|p| p[0] * p[1]).sum::<f32>() / v.iter().map(|x| x * x).sum::<f32>();
+            let (want, got) = (alike(&shrunk), alike(&preview.iter().map(|p| p[0]).collect::<Vec<_>>()));
+            assert!((got - want).abs() < 0.15, "size {size}, 1/{n}: neighbours alike {got}, not {want}");
+        }
+    }
+}
+
+fn tone_only(fade: f32, loss: f32, tint: Tint, tint_strength: f32) -> Settings {
+    let mut s = busy();
+    off(&mut s);
+    s.tone = Tone { on: true, fade, loss, tint, tint_strength };
+    s
+}
+
+/// One pixel of a flat picture.
+fn flat(px: [f32; 4], s: &Settings) -> [f32; 4] {
+    whole(&vec![px; W * H], 3.0, s)[W * H / 2 + W / 2]
+}
+
+#[test]
+fn full_colour_loss_is_black_and_white() {
+    let s = tone_only(0.0, 1.0, Tint::Red, 0.0);
+    for p in whole(&picture(), 3.0, &s) {
+        assert!((p[0] - p[1]).abs() < 1e-5 && (p[1] - p[2]).abs() < 1e-5, "{p:?}");
+    }
+    // White, grey and black stay as they are.
+    for v in [0.0, 0.5, 1.0] {
+        assert!((flat([v, v, v, 1.0], &s)[0] - v).abs() < 1e-5);
+    }
+}
+
+#[test]
+fn fading_greys_the_blacks_and_dulls_the_whites() {
+    let s = tone_only(1.0, 0.0, Tint::Red, 0.0);
+    let (black, white) = (flat([0.0, 0.0, 0.0, 1.0], &s), flat([1.0; 4], &s));
+    assert!((black[0] - 0.2).abs() < 1e-5 && (white[0] - 0.9).abs() < 1e-5, "{black:?} {white:?}");
+}
+
+#[test]
+fn each_tint_leans_its_own_way() {
+    for (tint, most, least) in [(Tint::Red, 0, 1), (Tint::Yellow, 0, 2), (Tint::Sepia, 0, 2), (Tint::Blue, 2, 0)] {
+        for v in [0.0, 0.5, 1.0] {
+            let p = flat([v, v, v, 1.0], &tone_only(0.0, 0.0, tint, 1.0));
+            assert!(p[most] > p[least] + 0.03, "{tint:?} on {v}: {p:?}");
+        }
+    }
+}
+
+#[test]
+fn faded_colour_keeps_to_the_alpha() {
+    let s = tone_only(0.6, 0.4, Tint::Sepia, 0.7);
+    let (solid, half) = (flat([0.8, 0.4, 0.2, 1.0], &s), flat([0.4, 0.2, 0.1, 0.5], &s));
+    for c in 0..4 {
+        assert!((solid[c] * 0.5 - half[c]).abs() < 1e-5, "{solid:?} {half:?}");
+    }
+    assert_eq!(flat([0.0; 4], &s), [0.0; 4]);
+}
+
+#[test]
+fn a_vignette_darkens_the_corners_alike_and_not_the_middle() {
+    let mut s = busy();
+    off(&mut s);
+    s.vignette = Vignette { on: true, strength: 0.6, size: 0.3, softness: 0.5 };
+    let out = whole(&vec![[1.0; 4]; W * H], 3.0, &s);
+    let at = |x: usize, y: usize| out[y * W + x][0];
+    assert_eq!(at(W / 2, H / 2), 1.0);
+    for (x, y) in [(0, 0), (W - 1, 0), (0, H - 1), (W - 1, H - 1)] {
+        assert!((at(x, y) - 0.4).abs() < 1e-4, "{x},{y}: {}", at(x, y));
+    }
+    assert!(out.iter().all(|p| p[3] == 1.0));
+}
+
+#[test]
+fn every_preset_can_be_drawn() {
+    for name in ["light", "default", "old", "silent", "super8"] {
+        let s = Settings { threads: 2, ..preset(name).unwrap() };
+        assert!(whole(&picture(), 3.0, &s).iter().flatten().all(|v| v.is_finite()), "{name}");
+    }
+    assert!(preset("nonsense").is_none());
 }

@@ -2,7 +2,7 @@
 //!
 //! The input is one PNG, or a folder of PNGs played in name order (and looped).
 //! Settings come after the other arguments as `name=value`; see `set` for the names.
-use damage_core::{Colour, Image, Rect, Settings, margin, preset, render};
+use damage_core::{Colour, Image, Rect, Settings, Tint, margin, preset, render};
 use std::{error::Error, fs::File, io::BufWriter, path::Path};
 
 type Res<T> = Result<T, Box<dyn Error>>;
@@ -12,10 +12,13 @@ damage-test seq <input> <folder> <frames> [name=value ...]     one PNG per frame
 damage-test sheet <input> <out.png> <frames> [name=value ...]  frames side by side, 4 to a row
 damage-test time <input> <runs> [name=value ...]
 
-names: preset (light, old, none), seed, amount, shrink (1, 2, 3...: render smaller, as a host's preview does),
+names: preset (light, old, silent, super8, none), seed, amount, shrink (1, 2, 3...: render smaller, as a host's preview does),
   scratches, scratch.amount, scratch.width, scratch.strength, scratch.life, scratch.drift, scratch.colour,
   dust, dust.amount, dust.size, dust.hairs, dust.hair_length, dust.colour,
-  flicker, flicker.strength, flicker.speed, weave, weave.amount, weave.speed, weave.rotation
+  flicker, flicker.strength, flicker.speed, weave, weave.amount, weave.speed, weave.rotation,
+  grain, grain.strength, grain.size, grain.colour (0 to 1),
+  tone, tone.fade, tone.loss, tone.tint (red, yellow, sepia, blue), tone.tint_strength,
+  vignette, vignette.strength, vignette.size, vignette.softness
   (on/off groups take 0 or 1; colours take dark, light or mixed)";
 
 struct Pic {
@@ -95,11 +98,21 @@ fn colour(v: &str) -> Res<Colour> {
     })
 }
 
+fn tint(v: &str) -> Res<Tint> {
+    Ok(match v {
+        "red" => Tint::Red,
+        "yellow" => Tint::Yellow,
+        "sepia" => Tint::Sepia,
+        "blue" => Tint::Blue,
+        _ => return Err(format!("tint {v}: use red, yellow, sepia or blue").into()),
+    })
+}
+
 fn set(s: &mut Settings, name: &str, v: &str) -> Res<()> {
     let num = || -> Res<f32> { Ok(v.parse()?) };
     let on = || -> Res<bool> { Ok(v != "0" && v != "off") };
     match name {
-        "preset" => *s = Settings { scale: s.scale, threads: s.threads, ..preset(v).ok_or("presets: light, old, none")? },
+        "preset" => *s = Settings { scale: s.scale, threads: s.threads, ..preset(v).ok_or("presets: light, default, old, silent, super8, none")? },
         "seed" => s.seed = v.parse()?,
         "amount" => s.amount = num()?,
         "scratches" => s.scratches.on = on()?,
@@ -122,6 +135,19 @@ fn set(s: &mut Settings, name: &str, v: &str) -> Res<()> {
         "weave.amount" => s.weave.amount = num()?,
         "weave.speed" => s.weave.speed = num()?,
         "weave.rotation" => s.weave.rotation = num()?,
+        "grain" => s.grain.on = on()?,
+        "grain.strength" => s.grain.strength = num()?,
+        "grain.size" => s.grain.size = num()?,
+        "grain.colour" => s.grain.colour = num()?,
+        "tone" => s.tone.on = on()?,
+        "tone.fade" => s.tone.fade = num()?,
+        "tone.loss" => s.tone.loss = num()?,
+        "tone.tint" => s.tone.tint = tint(v)?,
+        "tone.tint_strength" => s.tone.tint_strength = num()?,
+        "vignette" => s.vignette.on = on()?,
+        "vignette.strength" => s.vignette.strength = num()?,
+        "vignette.size" => s.vignette.size = num()?,
+        "vignette.softness" => s.vignette.softness = num()?,
         _ => return Err(format!("unknown setting {name}\n\n{USAGE}").into()),
     }
     Ok(())

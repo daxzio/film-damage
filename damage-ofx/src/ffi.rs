@@ -73,7 +73,9 @@ pub struct ParameterSuite {
     pub get_value_at_time: unsafe extern "C" fn(Param, c_double, ...) -> Status,
     _get_derivative_and_integral: [*const c_void; 2],
     pub set_value: unsafe extern "C" fn(Param, ...) -> Status,
-    _rest: [*const c_void; 9],
+    _keys_and_copy: [*const c_void; 7],
+    pub edit_begin: unsafe extern "C" fn(ParamSet, *const c_char) -> Status,
+    pub edit_end: unsafe extern "C" fn(ParamSet) -> Status,
 }
 
 #[repr(C)]
@@ -152,3 +154,206 @@ impl Suites {
 // process lifetime.
 unsafe impl Send for Suites {}
 unsafe impl Sync for Suites {}
+
+/// Just enough of a host to run the plug-in's actions in tests, apart from drawing.
+#[cfg(test)]
+pub mod fake {
+    use super::*;
+    use std::cell::{Cell, RefCell};
+    use std::collections::HashMap;
+    use std::ffi::CString;
+    use std::ptr::null;
+
+    /// A property set. It keeps whole numbers and texts, the first of each.
+    #[derive(Default)]
+    pub struct Set {
+        ints: RefCell<HashMap<String, c_int>>,
+        texts: RefCell<HashMap<String, CString>>,
+    }
+
+    impl Set {
+        pub fn handle(&self) -> Props {
+            (&raw const *self).cast_mut().cast()
+        }
+        pub fn int(&self, key: &str) -> Option<c_int> {
+            self.ints.borrow().get(key).copied()
+        }
+        pub fn put_text(&self, key: &str, v: &str) {
+            self.texts.borrow_mut().insert(key.into(), CString::new(v).unwrap());
+        }
+    }
+
+    /// A parameter. Its value is empty until something sets it.
+    struct Param {
+        props: Set,
+        double: bool,
+        value: Cell<Option<f64>>,
+    }
+
+    /// An effect. It is its own parameter set; its clips share one property set.
+    #[derive(Default)]
+    pub struct Effect {
+        clip: Set,
+        params: RefCell<HashMap<String, Box<Param>>>,
+    }
+
+    impl Effect {
+        pub fn param_int(&self, param: &str, key: &str) -> Option<c_int> {
+            self.params.borrow().get(param)?.props.int(key)
+        }
+        pub fn get(&self, param: &str) -> Option<f64> {
+            self.params.borrow()[param].value.get()
+        }
+        pub fn set(&self, param: &str, v: f64) {
+            self.params.borrow()[param].value.set(Some(v));
+        }
+    }
+
+    unsafe fn text(s: *const c_char) -> String {
+        unsafe { CStr::from_ptr(s) }.to_str().unwrap().into()
+    }
+
+    unsafe extern "C" fn set_pointer(_: Props, _: *const c_char, _: c_int, _: *mut c_void) -> Status {
+        OK
+    }
+    unsafe extern "C" fn set_string(_: Props, _: *const c_char, _: c_int, _: *const c_char) -> Status {
+        OK
+    }
+    unsafe extern "C" fn set_double(_: Props, _: *const c_char, _: c_int, _: c_double) -> Status {
+        OK
+    }
+    unsafe extern "C" fn set_int(p: Props, key: *const c_char, _: c_int, v: c_int) -> Status {
+        unsafe { (*p.cast::<Set>()).ints.borrow_mut().insert(text(key), v) };
+        OK
+    }
+    unsafe extern "C" fn get_string(p: Props, key: *const c_char, _: c_int, out: *mut *mut c_char) -> Status {
+        unsafe {
+            let texts = (*p.cast::<Set>()).texts.borrow();
+            let Some(v) = texts.get(&text(key)) else { return FAILED };
+            *out = v.as_ptr().cast_mut();
+        }
+        OK
+    }
+    unsafe extern "C" fn get<T>(_: Props, _: *const c_char, _: c_int, _: *mut T) -> Status {
+        FAILED
+    }
+    unsafe extern "C" fn define(set: ParamSet, kind: *const c_char, name: *const c_char, out: *mut Props) -> Status {
+        unsafe {
+            let new = Box::new(Param { props: Set::default(), double: text(kind) == "OfxParamTypeDouble", value: Cell::new(None) });
+            *out = new.props.handle();
+            (*set.cast::<Effect>()).params.borrow_mut().insert(text(name), new);
+        }
+        OK
+    }
+    unsafe extern "C" fn param_handle(set: ParamSet, name: *const c_char, out: *mut super::Param, _: *mut Props) -> Status {
+        unsafe {
+            let params = (*set.cast::<Effect>()).params.borrow();
+            let Some(p) = params.get(&text(name)) else { return FAILED };
+            *out = (&raw const **p).cast_mut().cast();
+        }
+        OK
+    }
+    unsafe extern "C" fn no_clip(_: *mut c_void, _: *const c_char, _: *mut *mut c_void, _: *mut Props) -> Status {
+        FAILED
+    }
+    unsafe extern "C" fn itself(effect: *mut c_void, out: *mut *mut c_void) -> Status {
+        unsafe { *out = effect };
+        OK
+    }
+    unsafe extern "C" fn clip_define(effect: super::Effect, _: *const c_char, out: *mut Props) -> Status {
+        unsafe { *out = (*effect.cast::<Effect>()).clip.handle() };
+        OK
+    }
+    unsafe extern "C" fn no_image(_: Clip, _: c_double, _: *const RectD, _: *mut Props) -> Status {
+        FAILED
+    }
+    unsafe extern "C" fn release(_: Props) -> Status {
+        OK
+    }
+    unsafe extern "C" fn no_region(_: Clip, _: c_double, _: *mut RectD) -> Status {
+        FAILED
+    }
+    // The suite's functions with any number of arguments, which Rust can't define. These take the
+    // arguments where a caller on x86-64 puts them.
+    unsafe extern "C" fn get_value_at_time(p: super::Param, _: c_double, out: *mut c_void) -> Status {
+        unsafe {
+            let p = &*p.cast::<Param>();
+            let Some(v) = p.value.get() else { return FAILED };
+            if p.double { *out.cast::<f64>() = v } else { *out.cast::<c_int>() = v as c_int }
+        }
+        OK
+    }
+    /// Windows passes a fraction in the whole-number register as well.
+    #[cfg(windows)]
+    unsafe extern "C" fn set_value(p: super::Param, v: u64) -> Status {
+        unsafe { store(p, v as c_int, f64::from_bits(v)) }
+    }
+    /// Linux passes whole numbers and fractions each in their own first register.
+    #[cfg(not(windows))]
+    unsafe extern "C" fn set_value(p: super::Param, whole: u64, fraction: f64) -> Status {
+        unsafe { store(p, whole as c_int, fraction) }
+    }
+    unsafe fn store(p: super::Param, whole: c_int, fraction: f64) -> Status {
+        let p = unsafe { &*p.cast::<Param>() };
+        p.value.set(Some(if p.double { fraction } else { whole.into() }));
+        OK
+    }
+    unsafe extern "C" fn edit_begin(_: ParamSet, _: *const c_char) -> Status {
+        OK
+    }
+    unsafe extern "C" fn edit_end(_: ParamSet) -> Status {
+        OK
+    }
+
+    unsafe extern "C" fn fetch_suite(_: Props, name: *const c_char, _: c_int) -> *const c_void {
+        match unsafe { text(name) }.as_str() {
+            "OfxPropertySuite" => (&raw const *Box::leak(Box::new(PropertySuite {
+                set_pointer,
+                set_string,
+                set_double,
+                set_int,
+                _set_n: [null(); 4],
+                get_pointer: get,
+                get_string,
+                get_double: get,
+                get_int: get,
+                _get_n: [null(); 4],
+                _reset: null(),
+                _get_dimension: null(),
+            })))
+                .cast(),
+            "OfxParameterSuite" => (&raw const *Box::leak(Box::new(ParameterSuite {
+                define,
+                get_handle: param_handle,
+                _set_get_property_set: null(),
+                _get_property_set: null(),
+                _get_value: null(),
+                // SAFETY: called with the arguments these expect; see above.
+                get_value_at_time: unsafe { std::mem::transmute::<*const (), unsafe extern "C" fn(super::Param, c_double, ...) -> Status>(get_value_at_time as *const ()) },
+                _get_derivative_and_integral: [null(); 2],
+                set_value: unsafe { std::mem::transmute::<*const (), unsafe extern "C" fn(super::Param, ...) -> Status>(set_value as *const ()) },
+                _keys_and_copy: [null(); 7],
+                edit_begin,
+                edit_end,
+            })))
+                .cast(),
+            "OfxImageEffectSuite" => (&raw const *Box::leak(Box::new(ImageEffectSuite {
+                get_property_set: itself,
+                get_param_set: itself,
+                clip_define,
+                clip_get_handle: no_clip,
+                clip_get_property_set: itself,
+                clip_get_image: no_image,
+                clip_release_image: release,
+                clip_get_region_of_definition: no_region,
+                _abort_and_memory: [null(); 5],
+            })))
+                .cast(),
+            _ => null(),
+        }
+    }
+
+    pub fn host() -> *mut OfxHost {
+        Box::leak(Box::new(OfxHost { host: std::ptr::null_mut(), fetch_suite }))
+    }
+}

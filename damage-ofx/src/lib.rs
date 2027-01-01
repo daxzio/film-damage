@@ -9,7 +9,7 @@
 #[allow(clippy::missing_safety_doc)]
 mod ffi;
 
-use damage_core::{Colour, Image, Rect, Settings};
+use damage_core::{Colour, Image, Rect, Settings, Tint};
 use ffi::*;
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -24,14 +24,26 @@ static SUITES: OnceLock<Suites> = OnceLock::new();
 
 const COLOURS: [Colour; 3] = [Colour::Dark, Colour::Light, Colour::Mixed];
 const COLOUR_NAMES: [&CStr; 3] = [c"Dark", c"Light", c"Mixed"];
+const TINTS: [Tint; 4] = [Tint::Red, Tint::Yellow, Tint::Sepia, Tint::Blue];
+const TINT_NAMES: [&CStr; 4] = [c"Faded Red", c"Yellowed", c"Sepia", c"Cold Blue"];
+
+/// The Preset menu: what it shows, and the name in `damage-core`. The first entry of the menu,
+/// before these, is [`NO_PRESET`].
+const PRESETS: [(&CStr, &str); 5] = [(c"Light", "light"), (c"Default", "default"), (c"Old", "old"), (c"1920s Silent", "silent"), (c"Super 8", "super8")];
+const NO_PRESET: &CStr = c"Choose a preset";
 
 enum Kind {
     Group,
+    /// Fills in the sliders when the user picks something, then goes back to [`NO_PRESET`]. So it
+    /// never names a preset the sliders have moved away from, and an undo can't apply one again.
+    Preset,
     Seed,
     /// A slider. `unit` is the shown value for 1 in `damage-core` (100 for a percentage).
-    Num { min: f64, max: f64, unit: f64, get: fn(&Settings) -> f32, set: fn(&mut Settings, f32) },
+    /// `animates` is whether it can be keyframed.
+    Num { min: f64, max: f64, unit: f64, animates: bool, get: fn(&Settings) -> f32, set: fn(&mut Settings, f32) },
     Switch { get: fn(&Settings) -> bool, set: fn(&mut Settings, bool) },
-    Colour { get: fn(&Settings) -> Colour, set: fn(&mut Settings, Colour) },
+    /// A menu. `get` and `set` count its entries from 0.
+    Menu { names: &'static [&'static CStr], get: fn(&Settings) -> usize, set: fn(&mut Settings, usize) },
 }
 
 struct Control {
@@ -43,16 +55,20 @@ struct Control {
     kind: Kind,
 }
 
+/// A slider. `fixed` in front makes one that can't be keyframed: for settings that scale the time
+/// since frame 0, where a small change would jump to a different moment.
 macro_rules! num {
-    ($id:literal, $label:literal, $hint:literal, $group:literal, $min:expr, $max:expr, $unit:expr, $($f:ident).+) => {
+    (@ $animates:literal, $id:literal, $label:literal, $hint:literal, $group:literal, $min:expr, $max:expr, $unit:expr, $($f:ident).+) => {
         Control {
             id: $id,
             label: $label,
             hint: $hint,
             group: $group,
-            kind: Kind::Num { min: $min, max: $max, unit: $unit, get: |s| s.$($f).+, set: |s, v| s.$($f).+ = v },
+            kind: Kind::Num { min: $min, max: $max, unit: $unit, animates: $animates, get: |s| s.$($f).+, set: |s, v| s.$($f).+ = v },
         }
     };
+    (fixed $($rest:tt)+) => { num!(@ false, $($rest)+) };
+    ($($rest:tt)+) => { num!(@ true, $($rest)+) };
 }
 
 macro_rules! switch {
@@ -68,9 +84,14 @@ macro_rules! colour {
             label: c"Colour",
             hint: c"Dark is dirt on the print, light is dirt on the negative, mixed is both",
             group: $group,
-            kind: Kind::Colour { get: |s| s.$($f).+, set: |s, v| s.$($f).+ = v },
+            kind: Kind::Menu { names: &COLOUR_NAMES, get: |s| entry(&COLOURS, s.$($f).+), set: |s, i| s.$($f).+ = COLOURS[i] },
         }
     };
+}
+
+/// Where `v` is in a menu's values.
+fn entry<T: PartialEq>(values: &[T], v: T) -> usize {
+    values.iter().position(|x| *x == v).unwrap_or(0)
 }
 
 const fn group(id: &'static CStr, label: &'static CStr) -> Control {
@@ -79,7 +100,14 @@ const fn group(id: &'static CStr, label: &'static CStr) -> Control {
 
 /// Every control, in the order shown. Sizes are in pixels of the full-size picture. Defaults come
 /// from `damage-core`.
-const CONTROLS: [Control; 26] = [
+const CONTROLS: [Control; 43] = [
+    Control {
+        id: c"preset",
+        label: c"Preset",
+        hint: c"Sets every control in the groups below; Seed and Overall Amount stay as they are",
+        group: c"",
+        kind: Kind::Preset,
+    },
     Control { id: c"seed", label: c"Seed", hint: c"Change it for a different, equally random version", group: c"", kind: Kind::Seed },
     num!(c"amount", c"Overall Amount", c"Scales every kind of damage at once; 0 leaves the picture unchanged", c"", 0.0, 100.0, 100.0, amount),
     group(c"scratches", c"Scratches"),
@@ -87,7 +115,7 @@ const CONTROLS: [Control; 26] = [
     num!(c"scratchAmount", c"Amount", c"How many are on screen, on average", c"scratches", 0.0, 20.0, 1.0, scratches.amount),
     num!(c"scratchWidth", c"Width", c"How wide a typical scratch is, in pixels", c"scratches", 0.5, 10.0, 1.0, scratches.width),
     num!(c"scratchStrength", c"Strength", c"How strongly a scratch shows", c"scratches", 0.0, 100.0, 100.0, scratches.strength),
-    num!(c"scratchLife", c"Life", c"How many frames one lasts, on average", c"scratches", 1.0, 500.0, 1.0, scratches.life),
+    num!(fixed c"scratchLife", c"Life", c"How many frames one lasts, on average", c"scratches", 1.0, 500.0, 1.0, scratches.life),
     num!(c"scratchDrift", c"Drift", c"How far one wanders sideways over its life, in pixels", c"scratches", 0.0, 200.0, 1.0, scratches.drift),
     colour!(c"scratchColour", c"scratches", scratches.colour),
     group(c"dust", c"Dust and Hairs"),
@@ -100,12 +128,34 @@ const CONTROLS: [Control; 26] = [
     group(c"flicker", c"Flicker"),
     switch!(c"flickerOn", c"Flicker", c"The brightness pumps from frame to frame", c"flicker", flicker.on),
     num!(c"flickerStrength", c"Strength", c"How far the brightness swings", c"flicker", 0.0, 100.0, 100.0, flicker.strength),
-    num!(c"flickerSpeed", c"Speed", c"How fast the slow swings are; 1 is normal", c"flicker", 0.1, 10.0, 1.0, flicker.speed),
+    num!(fixed c"flickerSpeed", c"Speed", c"How fast the slow swings are; 1 is normal", c"flicker", 0.1, 10.0, 1.0, flicker.speed),
     group(c"weave", c"Gate Weave"),
     switch!(c"weaveOn", c"Gate Weave", c"The picture drifts as if the film sat loose in the gate", c"weave", weave.on),
     num!(c"weaveAmount", c"Amount", c"How far the picture moves, in pixels", c"weave", 0.0, 30.0, 1.0, weave.amount),
-    num!(c"weaveSpeed", c"Speed", c"How fast it drifts; 1 is normal", c"weave", 0.1, 10.0, 1.0, weave.speed),
+    num!(fixed c"weaveSpeed", c"Speed", c"How fast it drifts; 1 is normal", c"weave", 0.1, 10.0, 1.0, weave.speed),
     num!(c"weaveRotation", c"Rotation", c"How far the picture turns, in degrees", c"weave", 0.0, 2.0, 1.0, weave.rotation),
+    group(c"grain", c"Grain"),
+    switch!(c"grainOn", c"Grain", c"Film grain, new on every frame; dirt and scratches lie on top of it", c"grain", grain.on),
+    num!(c"grainStrength", c"Strength", c"How strong the grain is; it is strongest in the mid greys", c"grain", 0.0, 100.0, 100.0, grain.strength),
+    num!(c"grainSize", c"Size", c"Size of a grain, in pixels", c"grain", 1.0, 10.0, 1.0, grain.size),
+    num!(c"grainColour", c"Colour", c"0 is grey grain, 100 a different grain in red, green and blue", c"grain", 0.0, 100.0, 100.0, grain.colour),
+    group(c"tone", c"Faded Colour"),
+    switch!(c"toneOn", c"Faded Colour", c"Colour that has faded with age", c"tone", tone.on),
+    num!(c"fade", c"Fade", c"Greyer blacks and duller whites", c"tone", 0.0, 100.0, 100.0, tone.fade),
+    num!(c"colourLoss", c"Colour Loss", c"100 is black and white", c"tone", 0.0, 100.0, 100.0, tone.loss),
+    Control {
+        id: c"tint",
+        label: c"Tint",
+        hint: c"What the colour has turned to",
+        group: c"tone",
+        kind: Kind::Menu { names: &TINT_NAMES, get: |s| entry(&TINTS, s.tone.tint), set: |s, i| s.tone.tint = TINTS[i] },
+    },
+    num!(c"tintStrength", c"Tint Strength", c"How far the colour has turned", c"tone", 0.0, 100.0, 100.0, tone.tint_strength),
+    group(c"vignette", c"Vignette"),
+    switch!(c"vignetteOn", c"Vignette", c"Darker corners, as from a projector", c"vignette", vignette.on),
+    num!(c"vignetteStrength", c"Strength", c"How dark the corners get", c"vignette", 0.0, 100.0, 100.0, vignette.strength),
+    num!(c"vignetteSize", c"Size", c"How far out it starts: 0 is the middle, 100 the corners", c"vignette", 0.0, 100.0, 100.0, vignette.size),
+    num!(c"vignetteSoftness", c"Softness", c"How slowly it gets darker", c"vignette", 1.0, 100.0, 100.0, vignette.softness),
 ];
 
 fn controls() -> impl Iterator<Item = &'static Control> {
@@ -169,6 +219,13 @@ unsafe extern "C" fn main_entry(action: *const c_char, handle: *const c_void, in
                 b"OfxImageEffectActionDescribeInContext" => describe_in_context(s, effect),
                 // Resolve does not start an effect that answers "reply default" here.
                 b"OfxActionCreateInstance" => OK,
+                // The damage changes on every frame, even over a still. Without this a host may draw
+                // one frame and reuse it (Natron does).
+                b"OfxImageEffectActionGetClipPreferences" => {
+                    s.set_int(out_args, c"OfxImageEffectFrameVarying", 0, 1);
+                    OK
+                }
+                b"OfxActionInstanceChanged" => changed(s, effect, in_args),
                 b"OfxImageEffectActionGetRegionsOfInterest" => regions_of_interest(s, effect, in_args, out_args),
                 b"OfxImageEffectActionIsIdentity" => is_identity(s, effect, in_args, out_args),
                 b"OfxImageEffectActionRender" => render(s, effect, in_args).unwrap_or(FAILED),
@@ -189,7 +246,7 @@ unsafe fn describe(s: &Suites, effect: Effect) -> Status {
         }
         s.set_str(p, c"OfxPropLabel", 0, c"Film Damage");
         s.set_str(p, c"OfxImageEffectPluginPropGrouping", 0, c"Stylize");
-        s.set_str(p, c"OfxPropPluginDescription", 0, c"Makes footage look like a worn film print: scratches, dust and hairs, flicker and gate weave");
+        s.set_str(p, c"OfxPropPluginDescription", 0, c"Makes footage look like a worn film print: scratches, dust and hairs, flicker, gate weave, grain, faded colour and dark corners");
         s.set_str(p, c"OfxImageEffectPropSupportedContexts", 0, c"OfxImageEffectContextFilter");
         s.set_str(p, c"OfxImageEffectPropSupportedPixelDepths", 0, c"OfxBitDepthFloat");
         s.set_str(p, c"OfxImageEffectPluginRenderThreadSafety", 0, c"OfxImageEffectRenderFullySafe");
@@ -224,7 +281,7 @@ unsafe fn describe_in_context(s: &Suites, effect: Effect) -> Status {
                 Kind::Seed => c"OfxParamTypeInteger",
                 Kind::Num { .. } => c"OfxParamTypeDouble",
                 Kind::Switch { .. } => c"OfxParamTypeBoolean",
-                Kind::Colour { .. } => c"OfxParamTypeChoice",
+                Kind::Preset | Kind::Menu { .. } => c"OfxParamTypeChoice",
             };
             let mut p = null_mut();
             if (s.param.define)(set, kind.as_ptr(), c.id.as_ptr(), &mut p) != OK || p.is_null() {
@@ -239,6 +296,13 @@ unsafe fn describe_in_context(s: &Suites, effect: Effect) -> Status {
             }
             match c.kind {
                 Kind::Group => {}
+                Kind::Preset => {
+                    for (i, name) in std::iter::once(NO_PRESET).chain(PRESETS.map(|(shown, _)| shown)).enumerate() {
+                        s.set_str(p, c"OfxParamPropChoiceOption", i as c_int, name);
+                    }
+                    s.set_int(p, c"OfxParamPropDefault", 0, 0);
+                    s.set_int(p, c"OfxParamPropAnimates", 0, 0);
+                }
                 Kind::Seed => {
                     s.set_int(p, c"OfxParamPropDefault", 0, d.seed as c_int);
                     for (lo, hi) in [(c"OfxParamPropMin", c"OfxParamPropMax"), (c"OfxParamPropDisplayMin", c"OfxParamPropDisplayMax")] {
@@ -247,24 +311,24 @@ unsafe fn describe_in_context(s: &Suites, effect: Effect) -> Status {
                     }
                     s.set_int(p, c"OfxParamPropAnimates", 0, 0);
                 }
-                Kind::Num { min, max, unit, get, .. } => {
+                Kind::Num { min, max, unit, animates, get, .. } => {
                     s.set_dbl(p, c"OfxParamPropDefault", 0, shown(get(&d), unit));
                     for (lo, hi) in [(c"OfxParamPropMin", c"OfxParamPropMax"), (c"OfxParamPropDisplayMin", c"OfxParamPropDisplayMax")] {
                         s.set_dbl(p, lo, 0, min);
                         s.set_dbl(p, hi, 0, max);
                     }
                     s.set_int(p, c"OfxParamPropDigits", 0, if max <= 2.0 { 3 } else { 1 });
+                    s.set_int(p, c"OfxParamPropAnimates", 0, c_int::from(animates));
                 }
                 Kind::Switch { get, .. } => {
                     s.set_int(p, c"OfxParamPropDefault", 0, c_int::from(get(&d)));
                     s.set_int(p, c"OfxParamPropAnimates", 0, 0);
                 }
-                Kind::Colour { get, .. } => {
-                    for (i, name) in COLOUR_NAMES.iter().enumerate() {
+                Kind::Menu { names, get, .. } => {
+                    for (i, name) in names.iter().enumerate() {
                         s.set_str(p, c"OfxParamPropChoiceOption", i as c_int, name);
                     }
-                    let i = COLOURS.iter().position(|v| *v == get(&d)).unwrap_or(0);
-                    s.set_int(p, c"OfxParamPropDefault", 0, i as c_int);
+                    s.set_int(p, c"OfxParamPropDefault", 0, get(&d) as c_int);
                     s.set_int(p, c"OfxParamPropAnimates", 0, 0);
                 }
             }
@@ -292,14 +356,14 @@ unsafe fn settings(s: &Suites, effect: Effect, time: f64, scale: f64) -> Setting
         unsafe {
             let Some(p) = param(s, effect, c.id) else { continue };
             match c.kind {
-                Kind::Group => {}
+                Kind::Group | Kind::Preset => {}
                 Kind::Num { min, max, unit, set: put, .. } => {
                     let mut v = 0.0f64;
                     if (s.param.get_value_at_time)(p, time, &raw mut v) == OK && v.is_finite() {
                         put(&mut set, (v.clamp(min, max) / unit) as f32);
                     }
                 }
-                Kind::Seed | Kind::Switch { .. } | Kind::Colour { .. } => {
+                Kind::Seed | Kind::Switch { .. } | Kind::Menu { .. } => {
                     let mut v: c_int = 0;
                     if (s.param.get_value_at_time)(p, time, &raw mut v) != OK {
                         continue;
@@ -307,9 +371,9 @@ unsafe fn settings(s: &Suites, effect: Effect, time: f64, scale: f64) -> Setting
                     match c.kind {
                         Kind::Seed => set.seed = v.max(0).unsigned_abs(),
                         Kind::Switch { set: put, .. } => put(&mut set, v != 0),
-                        Kind::Colour { set: put, .. } => {
-                            if let Some(colour) = usize::try_from(v).ok().and_then(|i| COLOURS.get(i)) {
-                                put(&mut set, *colour);
+                        Kind::Menu { names, set: put, .. } => {
+                            if let Some(i) = usize::try_from(v).ok().filter(|i| *i < names.len()) {
+                                put(&mut set, i);
                             }
                         }
                         _ => {}
@@ -323,7 +387,7 @@ unsafe fn settings(s: &Suites, effect: Effect, time: f64, scale: f64) -> Setting
 
 /// Whether these settings leave the picture exactly as it is.
 fn unchanged(s: &Settings) -> bool {
-    s.amount <= 0.0 || !(s.scratches.on || s.dust.on || s.flicker.on || s.weave.on)
+    s.amount <= 0.0 || !(s.scratches.on || s.dust.on || s.flicker.on || s.weave.on || s.grain.on || s.tone.on || s.vignette.on)
 }
 
 // ---- clips and images ------------------------------------------------------------------------
@@ -415,6 +479,41 @@ impl Drop for Img<'_> {
 
 // ---- actions ---------------------------------------------------------------------------------
 
+/// The user changed a control: if it is the Preset menu, fill in the others.
+unsafe fn changed(s: &Suites, effect: Effect, in_args: Props) -> Status {
+    unsafe {
+        if s.get_string(in_args, c"OfxPropName").as_deref() != Some("preset") || s.get_string(in_args, c"OfxPropChangeReason").is_some_and(|r| r != "OfxChangeUserEdited") {
+            return REPLY_DEFAULT;
+        }
+        let Some(menu) = param(s, effect, c"preset") else { return FAILED };
+        let mut picked: c_int = 0;
+        if (s.param.get_value_at_time)(menu, 0.0, &raw mut picked) != OK {
+            return FAILED;
+        }
+        let preset = usize::try_from(picked).ok().and_then(|i| PRESETS.get(i.checked_sub(1)?)).and_then(|(_, name)| damage_core::preset(name));
+        let Some(preset) = preset else { return REPLY_DEFAULT };
+        let mut set = null_mut();
+        if (s.fx.get_param_set)(effect, &mut set) != OK {
+            return FAILED;
+        }
+        // One undo step for all of it, in hosts that group changes.
+        (s.param.edit_begin)(set, c"Preset".as_ptr());
+        for c in controls().filter(|c| !c.group.is_empty()) {
+            let Some(p) = param(s, effect, c.id) else { continue };
+            // Each value has the type its parameter kind takes, as in `settings`.
+            match c.kind {
+                Kind::Num { unit, get, .. } => (s.param.set_value)(p, shown(get(&preset), unit)),
+                Kind::Switch { get, .. } => (s.param.set_value)(p, c_int::from(get(&preset))),
+                Kind::Menu { get, .. } => (s.param.set_value)(p, get(&preset) as c_int),
+                Kind::Group | Kind::Preset | Kind::Seed => OK,
+            };
+        }
+        (s.param.set_value)(menu, 0 as c_int);
+        (s.param.edit_end)(set);
+    }
+    OK
+}
+
 /// Gate weave moves the picture, so each output pixel may need input from a little way off.
 unsafe fn regions_of_interest(s: &Suites, effect: Effect, in_args: Props, out_args: Props) -> Status {
     unsafe {
@@ -498,6 +597,100 @@ unsafe fn render(s: &Suites, effect: Effect, in_args: Props) -> Option<Status> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ffi::fake;
+
+    /// Runs an action through the plug-in's entry point, as a host does.
+    fn act(action: &CStr, effect: &fake::Effect, in_args: &fake::Set, out_args: &fake::Set) -> Status {
+        let plugin = OfxGetPlugin(0);
+        // SAFETY: the fake host's tables are 'static, and the handles outlive the calls.
+        unsafe {
+            ((*plugin).set_host)(fake::host());
+            assert_eq!(((*plugin).main_entry)(c"OfxActionLoad".as_ptr(), null(), null_mut(), null_mut()), OK);
+            ((*plugin).main_entry)(action.as_ptr(), (&raw const *effect).cast(), in_args.handle(), out_args.handle())
+        }
+    }
+
+    fn described() -> fake::Effect {
+        let effect = fake::Effect::default();
+        assert_eq!(act(c"OfxImageEffectActionDescribeInContext", &effect, &fake::Set::default(), &fake::Set::default()), OK);
+        effect
+    }
+
+    /// Changes a menu and tells the plug-in, as a host does.
+    fn pick(effect: &fake::Effect, menu: &str, entry: c_int, reason: &str) -> Status {
+        effect.set(menu, entry.into());
+        let args = fake::Set::default();
+        args.put_text("OfxPropName", menu);
+        args.put_text("OfxPropChangeReason", reason);
+        act(c"OfxActionInstanceChanged", effect, &args, &fake::Set::default())
+    }
+
+    /// The settings the plug-in would draw with, apart from the number of threads.
+    fn drawn(effect: &fake::Effect) -> String {
+        // SAFETY: `effect` is the fake host's own, and outlives the call.
+        let s = unsafe { settings(SUITES.get().unwrap(), (&raw const *effect).cast_mut().cast(), 0.0, 1.0) };
+        format!("{:?}", Settings { threads: 1, ..s })
+    }
+
+    #[test]
+    fn each_preset_fills_in_the_controls() {
+        for (i, (_, name)) in PRESETS.iter().enumerate() {
+            let effect = described();
+            let wanted = damage_core::preset(name).unwrap();
+            // Away from every preset first, to see that each control is set.
+            for c in controls() {
+                match c.kind {
+                    Kind::Num { max, .. } => effect.set(c.id.to_str().unwrap(), max),
+                    Kind::Switch { get, .. } => effect.set(c.id.to_str().unwrap(), f64::from(!get(&wanted))),
+                    Kind::Menu { names, get, .. } => effect.set(c.id.to_str().unwrap(), ((get(&wanted) + 1) % names.len()) as f64),
+                    _ => {}
+                }
+            }
+            effect.set("seed", 77.0);
+            effect.set("amount", 40.0);
+            assert_eq!(pick(&effect, "preset", i as c_int + 1, "OfxChangeUserEdited"), OK);
+            let want = Settings { seed: 77, amount: 0.4, threads: 1, ..wanted };
+            assert_eq!(drawn(&effect), format!("{want:?}"), "{name}");
+            assert_eq!(effect.get("preset"), Some(0.0), "the menu goes back");
+        }
+    }
+
+    #[test]
+    fn only_a_picked_preset_changes_the_controls() {
+        let effect = described();
+        effect.set("dustAmount", 123.0);
+        let before = drawn(&effect);
+        for (menu, entry, reason) in [
+            ("preset", 0, "OfxChangeUserEdited"),
+            ("preset", 99, "OfxChangeUserEdited"),
+            ("preset", -1, "OfxChangeUserEdited"),
+            ("preset", 3, "OfxChangePluginEdited"),
+            ("preset", 3, "OfxChangeTime"),
+            ("dustColour", 0, "OfxChangeUserEdited"),
+        ] {
+            assert_eq!(pick(&effect, menu, entry, reason), REPLY_DEFAULT, "{menu} {entry} {reason}");
+            assert_eq!(drawn(&effect), before, "{menu} {entry} {reason}");
+        }
+    }
+
+    #[test]
+    fn says_that_every_frame_differs() {
+        let out = fake::Set::default();
+        assert_eq!(act(c"OfxImageEffectActionGetClipPreferences", &fake::Effect::default(), &fake::Set::default(), &out), OK);
+        assert_eq!(out.int("OfxImageEffectFrameVarying"), Some(1));
+    }
+
+    #[test]
+    fn sliders_that_scale_time_cannot_be_keyframed() {
+        let effect = described();
+        for c in controls() {
+            if let Kind::Num { .. } = c.kind {
+                let id = c.id.to_str().unwrap();
+                let fixed = ["scratchLife", "flickerSpeed", "weaveSpeed"].contains(&id);
+                assert_eq!(effect.param_int(id, "OfxParamPropAnimates"), Some(c_int::from(!fixed)), "{id}");
+            }
+        }
+    }
 
     #[test]
     fn ids_are_unique() {
@@ -520,7 +713,7 @@ mod tests {
 
     #[test]
     fn defaults_and_presets_fit_the_sliders() {
-        for name in ["light", "default", "old"] {
+        for (_, name) in PRESETS {
             let p = damage_core::preset(name).unwrap();
             for c in controls() {
                 if let Kind::Num { min, max, unit, get, .. } = c.kind {
