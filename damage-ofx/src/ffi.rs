@@ -164,10 +164,11 @@ pub mod fake {
     use std::ffi::CString;
     use std::ptr::null;
 
-    /// A property set. It keeps whole numbers and texts, the first of each.
+    /// A property set. It keeps whole numbers, fractions and texts; of a list, the last one set.
     #[derive(Default)]
     pub struct Set {
         ints: RefCell<HashMap<String, c_int>>,
+        doubles: RefCell<HashMap<String, f64>>,
         texts: RefCell<HashMap<String, CString>>,
     }
 
@@ -177,6 +178,12 @@ pub mod fake {
         }
         pub fn int(&self, key: &str) -> Option<c_int> {
             self.ints.borrow().get(key).copied()
+        }
+        pub fn double(&self, key: &str) -> Option<f64> {
+            self.doubles.borrow().get(key).copied()
+        }
+        pub fn put_double(&self, key: &str, v: f64) {
+            self.doubles.borrow_mut().insert(key.into(), v);
         }
         pub fn put_text(&self, key: &str, v: &str) {
             self.texts.borrow_mut().insert(key.into(), CString::new(v).unwrap());
@@ -190,7 +197,7 @@ pub mod fake {
         value: Cell<Option<f64>>,
     }
 
-    /// An effect. It is its own parameter set; its clips share one property set.
+    /// An effect. It is its own parameter set; it and its clips share one property set.
     #[derive(Default)]
     pub struct Effect {
         clip: Set,
@@ -198,6 +205,9 @@ pub mod fake {
     }
 
     impl Effect {
+        pub fn props(&self) -> &Set {
+            &self.clip
+        }
         pub fn param_int(&self, param: &str, key: &str) -> Option<c_int> {
             self.params.borrow().get(param)?.props.int(key)
         }
@@ -219,7 +229,8 @@ pub mod fake {
     unsafe extern "C" fn set_string(_: Props, _: *const c_char, _: c_int, _: *const c_char) -> Status {
         OK
     }
-    unsafe extern "C" fn set_double(_: Props, _: *const c_char, _: c_int, _: c_double) -> Status {
+    unsafe extern "C" fn set_double(p: Props, key: *const c_char, _: c_int, v: c_double) -> Status {
+        unsafe { (*p.cast::<Set>()).put_double(&text(key), v) };
         OK
     }
     unsafe extern "C" fn set_int(p: Props, key: *const c_char, _: c_int, v: c_int) -> Status {
@@ -231,6 +242,13 @@ pub mod fake {
             let texts = (*p.cast::<Set>()).texts.borrow();
             let Some(v) = texts.get(&text(key)) else { return FAILED };
             *out = v.as_ptr().cast_mut();
+        }
+        OK
+    }
+    unsafe extern "C" fn get_double(p: Props, key: *const c_char, _: c_int, out: *mut c_double) -> Status {
+        unsafe {
+            let Some(v) = (*p.cast::<Set>()).double(&text(key)) else { return FAILED };
+            *out = v;
         }
         OK
     }
@@ -258,6 +276,10 @@ pub mod fake {
     }
     unsafe extern "C" fn itself(effect: *mut c_void, out: *mut *mut c_void) -> Status {
         unsafe { *out = effect };
+        OK
+    }
+    unsafe extern "C" fn effect_props(effect: super::Effect, out: *mut Props) -> Status {
+        unsafe { *out = (*effect.cast::<Effect>()).clip.handle() };
         OK
     }
     unsafe extern "C" fn clip_define(effect: super::Effect, _: *const c_char, out: *mut Props) -> Status {
@@ -315,7 +337,7 @@ pub mod fake {
                 _set_n: [null(); 4],
                 get_pointer: get,
                 get_string,
-                get_double: get,
+                get_double,
                 get_int: get,
                 _get_n: [null(); 4],
                 _reset: null(),
@@ -338,7 +360,7 @@ pub mod fake {
             })))
                 .cast(),
             "OfxImageEffectSuite" => (&raw const *Box::leak(Box::new(ImageEffectSuite {
-                get_property_set: itself,
+                get_property_set: effect_props,
                 get_param_set: itself,
                 clip_define,
                 clip_get_handle: no_clip,

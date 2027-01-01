@@ -165,6 +165,14 @@ pub struct Frame {
     pub softness: f32,
 }
 
+/// Slower film: each film frame is held until the next one is due, with its dirt. See [`held`].
+#[derive(Clone, Debug)]
+pub struct Cadence {
+    pub on: bool,
+    /// Film frames a second. Keep it the same for the whole clip: it scales the time since frame 0.
+    pub fps: f32,
+}
+
 #[derive(Clone, Debug)]
 pub struct Settings {
     pub seed: u32,
@@ -180,6 +188,7 @@ pub struct Settings {
     pub tone: Tone,
     pub vignette: Vignette,
     pub gate: Frame,
+    pub cadence: Cadence,
     /// Width of a pixel compared with its height.
     pub pixel_aspect: f32,
     /// Size of this picture compared with the full-size one (half-size preview: 0.5).
@@ -205,6 +214,8 @@ impl Default for Settings {
             vignette: Vignette { on: false, strength: 0.4, size: 0.4, softness: 0.7 },
             // Off at first, as it hides part of the picture.
             gate: Frame { on: false, shape: Shape::Academy, rounding: 0.15, softness: 0.15 },
+            // Off at first, as it changes the motion.
+            cadence: Cadence { on: false, fps: 18.0 },
             pixel_aspect: 1.0,
             scale: 1.0,
             threads,
@@ -286,6 +297,7 @@ pub fn preset(name: &str) -> Option<Settings> {
             s.tone = Tone { on: true, fade: 0.25, loss: 1.0, tint: Tint::Sepia, tint_strength: 0.5 };
             s.vignette = Vignette { on: true, strength: 0.65, size: 0.35, softness: 0.65 };
             s.gate = Frame { on: true, rounding: 0.15, softness: 0.25, ..s.gate };
+            s.cadence = Cadence { on: true, fps: 16.0 };
         }
         "super8" => {
             s.stains = Stains { on: true, amount: 0.15, size: 160.0, strength: 0.3, life: 2.0, colour: Colour::Dark };
@@ -297,10 +309,12 @@ pub fn preset(name: &str) -> Option<Settings> {
             s.tone = Tone { on: true, fade: 0.35, loss: 0.1, tint: Tint::Yellow, tint_strength: 0.5 };
             s.vignette = Vignette { on: true, strength: 0.5, ..s.vignette };
             s.gate = Frame { on: true, rounding: 0.2, softness: 0.15, ..s.gate };
+            s.cadence.on = true;
         }
         "none" => {
             (s.scratches.on, s.dust.on, s.flicker.on, s.weave.on) = (false, false, false, false);
-            (s.stains.on, s.grain.on, s.tone.on, s.vignette.on, s.gate.on) = (false, false, false, false, false);
+            (s.stains.on, s.grain.on, s.tone.on, s.vignette.on) = (false, false, false, false);
+            (s.gate.on, s.cadence.on) = (false, false);
         }
         "default" => {}
         _ => return None,
@@ -400,6 +414,19 @@ pub fn margin(s: &Settings, frame: Rect) -> i32 {
 /// The frame number for a host time, which may be a fraction when the speed has been changed.
 fn frame_number(time: f64) -> i64 {
     (time + 1e-6).floor() as i64
+}
+
+/// The time to draw instead of `time`, both in frames of a clip with `rate` frames a second: where
+/// the film frame on screen began. Draw the picture and the damage of that time. It is never
+/// later than `time`.
+pub fn held(s: &Settings, time: f64, rate: f64) -> f64 {
+    let fps = f64::from(s.cadence.fps);
+    if !s.cadence.on || s.amount <= 0.0 || fps <= 0.0 || !rate.is_finite() || rate <= fps {
+        return time;
+    }
+    let film = (frame_number(time) as f64 * fps / rate + 1e-6).floor();
+    // The clip's first frame in that film frame.
+    (film * rate / fps - 1e-6).ceil()
 }
 
 /// Damage the part of the picture in `out_rect`, at `time` (in frames).

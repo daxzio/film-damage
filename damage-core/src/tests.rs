@@ -31,7 +31,8 @@ fn busy() -> Settings {
 /// Everything off.
 fn off(s: &mut Settings) {
     (s.scratches.on, s.dust.on, s.flicker.on, s.weave.on) = (false, false, false, false);
-    (s.stains.on, s.grain.on, s.tone.on, s.vignette.on, s.gate.on) = (false, false, false, false, false);
+    (s.stains.on, s.grain.on, s.tone.on, s.vignette.on) = (false, false, false, false);
+    (s.gate.on, s.cadence.on) = (false, false);
 }
 
 fn frame() -> Rect {
@@ -547,4 +548,37 @@ fn dirt_lands_where_the_film_frame_shows_it() {
     // The bars are the outer quarters. The middle has all the dirt, on both sides.
     let inside = framed[1] + framed[2];
     assert!((inside as f32 / open as f32 - 1.0).abs() < 0.15 && framed[1] * 2 > framed[2] && framed[2] * 2 > framed[1], "{framed:?}, {open} without");
+}
+
+#[test]
+fn slower_film_holds_its_frames() {
+    let at = |fps: f32| Settings { cadence: Cadence { on: true, fps }, ..Settings::default() };
+    let run = |s: &Settings, from: i32, to: i32, rate: f64| (from..to).map(|t| held(s, t.into(), rate) as i32).collect::<Vec<_>>();
+    assert_eq!(run(&at(18.0), 0, 9, 24.0), [0, 0, 2, 3, 4, 4, 6, 7, 8]);
+    assert_eq!(run(&at(16.0), 0, 7, 24.0), [0, 0, 2, 3, 3, 5, 6]);
+    assert_eq!(run(&at(12.0), -4, 4, 24.0), [-4, -4, -2, -2, 0, 0, 2, 2]);
+    // As fast as the clip or faster, off, or without damage: nothing is held.
+    let mut off = at(18.0);
+    off.cadence.on = false;
+    for s in [at(24.0), at(60.0), off, Settings { amount: 0.0, ..at(18.0) }] {
+        assert_eq!(held(&s, 5.25, 24.0), 5.25);
+    }
+}
+
+#[test]
+fn held_frames_keep_the_film_speed_at_any_clip_rate() {
+    for rate in [24000.0 / 1001.0, 25.0, 30000.0 / 1001.0, 30.0, 50.0, 60.0] {
+        for fps in [12.0f32, 16.0, 16.7, 18.0] {
+            let s = Settings { cadence: Cadence { on: true, fps }, ..Settings::default() };
+            let shown: Vec<f64> = (0..20_000).map(|t| held(&s, t.into(), rate)).collect();
+            for (t, h) in shown.iter().enumerate() {
+                let late = t as f64 - h;
+                assert!(late >= 0.0 && late < rate / f64::from(fps), "{fps} in {rate}: frame {t} shows {h}");
+                assert_eq!(held(&s, *h, rate), *h, "a held frame holds itself");
+            }
+            let new = 1 + shown.windows(2).filter(|w| w[0] != w[1]).count();
+            let want = 20_000.0 * f64::from(fps) / rate;
+            assert!((new as f64 - want).abs() <= 1.0, "{fps} in {rate}: {new} film frames, not {want}");
+        }
+    }
 }

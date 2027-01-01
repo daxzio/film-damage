@@ -112,7 +112,7 @@ const fn group(id: &'static CStr, label: &'static CStr) -> Control {
 
 /// Every control, in the order shown. Sizes are in pixels of the full-size picture. Defaults come
 /// from `damage-core`.
-const CONTROLS: [Control; 58] = [
+const CONTROLS: [Control; 61] = [
     Control {
         id: c"preset",
         label: c"Preset",
@@ -121,7 +121,7 @@ const CONTROLS: [Control; 58] = [
         kind: Kind::Preset,
     },
     Control { id: c"seed", label: c"Seed", hint: c"Change it for a different, equally random version", group: c"", kind: Kind::Seed },
-    num!(c"amount", c"Overall Amount", c"Scales every kind of damage at once, but not the Film Frame; 0 leaves the picture unchanged", c"", 0.0, 100.0, 100.0, amount),
+    num!(c"amount", c"Overall Amount", c"Scales every kind of damage at once, but not the Film Frame or Film Speed; 0 leaves the picture unchanged", c"", 0.0, 100.0, 100.0, amount),
     group(c"scratches", c"Scratches"),
     switch!(c"scratchesOn", c"Scratches", c"Thin vertical lines that come and go", c"scratches", scratches.on),
     num!(c"scratchAmount", c"Amount", c"How many are on screen, on average", c"scratches", 0.0, 20.0, 1.0, scratches.amount),
@@ -195,6 +195,9 @@ const CONTROLS: [Control; 58] = [
     },
     num!(c"gateRounding", c"Rounding", c"How round the corners are", c"gate", 0.0, 100.0, 100.0, gate.rounding),
     num!(c"gateSoftness", c"Softness", c"How blurred the edge is", c"gate", 0.0, 100.0, 100.0, gate.softness),
+    group(c"cadence", c"Film Speed"),
+    switch!(c"cadenceOn", c"Film Speed", c"Holds each film frame until the next is due, for the stutter of slow film", c"cadence", cadence.on),
+    num!(fixed c"cadenceFps", c"Frames a Second", c"18 for home movies, 16 for silent film; no effect from the clip's own speed up", c"cadence", 1.0, 60.0, 1.0, cadence.fps),
 ];
 
 fn controls() -> impl Iterator<Item = &'static Control> {
@@ -266,6 +269,7 @@ unsafe extern "C" fn main_entry(action: *const c_char, handle: *const c_void, in
                 }
                 b"OfxActionInstanceChanged" => changed(s, effect, in_args),
                 b"OfxImageEffectActionGetRegionsOfInterest" => regions_of_interest(s, effect, in_args, out_args),
+                b"OfxImageEffectActionGetFramesNeeded" => frames_needed(s, effect, in_args, out_args),
                 b"OfxImageEffectActionIsIdentity" => is_identity(s, effect, in_args, out_args),
                 b"OfxImageEffectActionRender" => render(s, effect, in_args).unwrap_or(FAILED),
                 _ => REPLY_DEFAULT,
@@ -285,7 +289,7 @@ unsafe fn describe(s: &Suites, effect: Effect) -> Status {
         }
         s.set_str(p, c"OfxPropLabel", 0, c"Film Damage");
         s.set_str(p, c"OfxImageEffectPluginPropGrouping", 0, c"Stylize");
-        s.set_str(p, c"OfxPropPluginDescription", 0, c"Makes footage look like a worn film print: scratches, dust and hairs, stains, flicker, gate weave, grain, faded colour, dark corners and the old frame shape");
+        s.set_str(p, c"OfxPropPluginDescription", 0, c"Makes footage look like a worn film print: scratches, dust and hairs, stains, flicker, gate weave, grain, faded colour, dark corners, and the old frame shape and speed");
         s.set_str(p, c"OfxImageEffectPropSupportedContexts", 0, c"OfxImageEffectContextFilter");
         s.set_str(p, c"OfxImageEffectPropSupportedPixelDepths", 0, c"OfxBitDepthFloat");
         s.set_str(p, c"OfxImageEffectPluginRenderThreadSafety", 0, c"OfxImageEffectRenderFullySafe");
@@ -294,7 +298,8 @@ unsafe fn describe(s: &Suites, effect: Effect) -> Status {
         s.set_int(p, c"OfxImageEffectPropSupportsTiles", 0, 1);
         s.set_int(p, c"OfxImageEffectPluginPropHostFrameThreading", 0, 0);
         s.set_int(p, c"OfxImageEffectPropSupportsMultiResolution", 0, 1);
-        s.set_int(p, c"OfxImageEffectPropTemporalClipAccess", 0, 0);
+        // Slower film shows earlier frames.
+        s.set_int(p, c"OfxImageEffectPropTemporalClipAccess", 0, 1);
     }
     OK
 }
@@ -308,6 +313,7 @@ unsafe fn describe_in_context(s: &Suites, effect: Effect) -> Status {
             }
             s.set_str(p, c"OfxImageEffectPropSupportedComponents", 0, c"OfxImageComponentRGBA");
             s.set_int(p, c"OfxImageEffectPropSupportsTiles", 0, 1);
+            s.set_int(p, c"OfxImageEffectPropTemporalClipAccess", 0, c_int::from(name == c"Source"));
         }
         let mut set = null_mut();
         if (s.fx.get_param_set)(effect, &mut set) != OK {
@@ -426,7 +432,7 @@ unsafe fn settings(s: &Suites, effect: Effect, time: f64, scale: f64) -> Setting
 
 /// Whether these settings leave the picture exactly as it is.
 fn unchanged(s: &Settings) -> bool {
-    s.amount <= 0.0 || !(s.scratches.on || s.dust.on || s.stains.on || s.flicker.on || s.weave.on || s.grain.on || s.tone.on || s.vignette.on || s.gate.on)
+    s.amount <= 0.0 || !(s.scratches.on || s.dust.on || s.stains.on || s.flicker.on || s.weave.on || s.grain.on || s.tone.on || s.vignette.on || s.gate.on || s.cadence.on)
 }
 
 // ---- clips and images ------------------------------------------------------------------------
@@ -576,6 +582,39 @@ unsafe fn regions_of_interest(s: &Suites, effect: Effect, in_args: Props, out_ar
     OK
 }
 
+/// The time whose damage to draw at `time`, and the time of the picture to draw it on. They differ
+/// only where a clip starts in the middle of a film frame.
+unsafe fn held(s: &Suites, effect: Effect, set: &Settings, time: f64) -> (f64, f64) {
+    unsafe {
+        let mut props = null_mut();
+        if (s.fx.get_property_set)(effect, &mut props) != OK || props.is_null() {
+            return (time, time);
+        }
+        let Some(rate) = s.get_dbl(props, c"OfxImageEffectPropFrameRate", 0) else { return (time, time) };
+        let damage = damage_core::held(set, time, rate);
+        let mut props = null_mut();
+        let first = clip(s, effect, c"Source")
+            .filter(|&c| (s.fx.clip_get_property_set)(c, &mut props) == OK && !props.is_null())
+            .and_then(|_| s.get_dbl(props, c"OfxImageEffectPropFrameRange", 0))
+            .filter(|first| *first <= time);
+        (damage, first.map_or(damage, |first| damage.max(first)))
+    }
+}
+
+unsafe fn frames_needed(s: &Suites, effect: Effect, in_args: Props, out_args: Props) -> Status {
+    unsafe {
+        let Some(time) = s.get_dbl(in_args, c"OfxPropTime", 0) else { return REPLY_DEFAULT };
+        let (_, picture) = held(s, effect, &settings(s, effect, time, 1.0), time);
+        if picture == time {
+            return REPLY_DEFAULT;
+        }
+        for i in 0..2 {
+            s.set_dbl(out_args, c"OfxImageClipPropFrameRange_Source", i, picture);
+        }
+    }
+    OK
+}
+
 unsafe fn is_identity(s: &Suites, effect: Effect, in_args: Props, out_args: Props) -> Status {
     unsafe {
         let Some(time) = s.get_dbl(in_args, c"OfxPropTime", 0) else { return REPLY_DEFAULT };
@@ -594,7 +633,15 @@ unsafe fn render(s: &Suites, effect: Effect, in_args: Props) -> Option<Status> {
         let sx = s.get_dbl(in_args, c"OfxImageEffectPropRenderScale", 0).filter(|v| *v > 0.0).unwrap_or(1.0);
         let sy = s.get_dbl(in_args, c"OfxImageEffectPropRenderScale", 1).filter(|v| *v > 0.0).unwrap_or(sx);
         let source = clip(s, effect, c"Source")?;
-        let src = Img::fetch(s, source, time)?;
+        let mut set = settings(s, effect, time, sx);
+        let (damage_time, picture_time) = held(s, effect, &set, time);
+        // Not every host has other frames everywhere (FilmCraft has none on adjustment layers):
+        // then the picture moves on as usual.
+        let (picture_time, src) = match Img::fetch(s, source, picture_time) {
+            Some(src) => (picture_time, src),
+            None if picture_time != time => (time, Img::fetch(s, source, time)?),
+            None => return None,
+        };
         let out = Img::fetch(s, clip(s, effect, c"Output")?, time)?;
         let window = [0, 1, 2, 3].map(|i| s.get_int(in_args, c"OfxImageEffectPropRenderWindow", i).unwrap_or(out.bounds[i as usize]));
         let ob = out.bounds;
@@ -603,7 +650,7 @@ unsafe fn render(s: &Suites, effect: Effect, in_args: Props) -> Option<Status> {
             return Some(OK);
         }
         let aspect = pixel_aspect(s, source);
-        let frame = frame_bounds(s, source, time, [sx, sy], aspect).unwrap_or(src.bounds);
+        let frame = frame_bounds(s, source, picture_time, [sx, sy], aspect).unwrap_or(src.bounds);
 
         // damage-core counts rows down from the top of the frame.
         let top = frame[3];
@@ -622,10 +669,9 @@ unsafe fn render(s: &Suites, effect: Effect, in_args: Props) -> Option<Status> {
 
         let (ow, oh) = ((win[2] - win[0]) as usize, (win[3] - win[1]) as usize);
         let mut pixels = vec![[0.0f32; 4]; ow * oh];
-        let mut set = settings(s, effect, time, sx);
         // A preview can be smaller one way than the other.
         set.pixel_aspect = (aspect * sy / sx) as f32;
-        damage_core::render(Image { pixels: &input, rect: core(src.bounds) }, &mut pixels, core(win), core(frame), time, &set);
+        damage_core::render(Image { pixels: &input, rect: core(src.bounds) }, &mut pixels, core(win), core(frame), damage_time, &set);
 
         for (r, row) in pixels.chunks_exact(ow).enumerate() {
             let to = out.run(win[0], win[3] - 1 - r as i32, ow)?;
@@ -723,12 +769,28 @@ mod tests {
     }
 
     #[test]
+    fn asks_for_the_held_frame() {
+        let effect = described();
+        effect.props().put_double("OfxImageEffectPropFrameRate", 24.0);
+        let ask = |time: f64| {
+            let (args, out) = (fake::Set::default(), fake::Set::default());
+            args.put_double("OfxPropTime", time);
+            let status = act(c"OfxImageEffectActionGetFramesNeeded", &effect, &args, &out);
+            (status, out.double("OfxImageClipPropFrameRange_Source"))
+        };
+        assert_eq!(ask(5.0), (REPLY_DEFAULT, None), "off");
+        effect.set("cadenceOn", 1.0);
+        assert_eq!(ask(5.0), (OK, Some(4.0)));
+        assert_eq!(ask(4.0), (REPLY_DEFAULT, None));
+    }
+
+    #[test]
     fn sliders_that_scale_time_cannot_be_keyframed() {
         let effect = described();
         for c in controls() {
             if let Kind::Num { .. } = c.kind {
                 let id = c.id.to_str().unwrap();
-                let fixed = ["scratchLife", "stainLife", "burstLength", "flickerSpeed", "weaveSpeed"].contains(&id);
+                let fixed = ["scratchLife", "stainLife", "burstLength", "flickerSpeed", "weaveSpeed", "cadenceFps"].contains(&id);
                 assert_eq!(effect.param_int(id, "OfxParamPropAnimates"), Some(c_int::from(!fixed)), "{id}");
             }
         }

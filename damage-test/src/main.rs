@@ -2,7 +2,7 @@
 //!
 //! The input is one PNG, or a folder of PNGs played in name order (and looped).
 //! Settings come after the other arguments as `name=value`; see `set` for the names.
-use damage_core::{Colour, Image, Rect, Settings, Shape, Tint, margin, preset, render};
+use damage_core::{Colour, Image, Rect, Settings, Shape, Tint, held, margin, preset, render};
 use std::{error::Error, fs::File, io::BufWriter, path::Path};
 
 type Res<T> = Result<T, Box<dyn Error>>;
@@ -21,7 +21,8 @@ names: preset (light, old, 35mm, 16mm, newsreel, silent, grindhouse, super8, non
   grain, grain.strength, grain.size, grain.colour (0 to 1),
   tone, tone.fade, tone.loss, tone.tint (red, yellow, sepia, blue), tone.tint_strength,
   vignette, vignette.strength, vignette.size, vignette.softness,
-  gate, gate.shape (whole, 4:3, square), gate.rounding, gate.softness
+  gate, gate.shape (whole, 4:3, square), gate.rounding, gate.softness,
+  cadence, cadence.fps (the input counts as 24 frames a second)
   (on/off groups take 0 or 1; colours take dark, light or mixed)";
 
 struct Pic {
@@ -169,6 +170,8 @@ fn set(s: &mut Settings, name: &str, v: &str) -> Res<()> {
             }
         }
         "gate.rounding" => s.gate.rounding = num()?,
+        "cadence" => s.cadence.on = on()?,
+        "cadence.fps" => s.cadence.fps = num()?,
         "gate.softness" => s.gate.softness = num()?,
         _ => return Err(format!("unknown setting {name}\n\n{USAGE}").into()),
     }
@@ -193,6 +196,7 @@ fn settings(args: &[String]) -> Res<(Settings, usize)> {
 
 /// Frame `f`, damaged, from the inputs played in a loop.
 fn damaged(pics: &[Pic], f: usize, s: &Settings) -> (Vec<[f32; 4]>, usize, usize) {
+    let f = held(s, f as f64, 24.0) as usize;
     let p = &pics[f % pics.len()];
     let rect = Rect::new(0, 0, p.w, p.h);
     let mut out = vec![[0.0; 4]; p.w * p.h];
