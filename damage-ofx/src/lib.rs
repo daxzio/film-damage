@@ -225,7 +225,7 @@ static PLUGIN: Plug = Plug(OfxPlugin {
     plugin_api: c"OfxImageEffectPluginAPI".as_ptr(),
     api_version: 1,
     // Saved projects refer to this id: settle it before sharing the plugin.
-    plugin_identifier: c"local.filmdamage.FilmDamage".as_ptr(),
+    plugin_identifier: c"com.nangtani.FilmDamage".as_ptr(),
     version_major: 0,
     version_minor: 1,
     set_host,

@@ -12,7 +12,7 @@ order, whole or in tiles.
 
 Licence: MIT OR Apache-2.0. MLT's `oldfilm` module and frei0r were looked at for the look only; no code was taken.
 
-The plugin id is `local.filmdamage.FilmDamage` for now. Saved projects refer to it, so settle it before sharing.
+The plugin id is `com.nangtani.FilmDamage`. Saved projects refer to it, so it must not change.
 
 ```sh
 ./build.sh          # dist/FilmDamage.ofx.bundle, for Windows or Linux
