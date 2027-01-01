@@ -1,7 +1,7 @@
 # Film Damage
 
-Makes clean footage look like a worn film print: vertical scratches, dust and hairs, stains, flicker, gate weave, grain, faded
-colour, dark corners, and the old 4:3 frame and slower speed.
+Makes clean footage look like a worn film print: vertical scratches, dust and hairs, stains, flicker, gate weave, glowing
+highlights, grain, faded colour, dark corners, and the old 4:3 frame and slower speed.
 Everything random comes from the seed, the frame number and the position, so any frame renders the same, in any
 order, whole or in tiles.
 

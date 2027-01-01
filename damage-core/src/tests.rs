@@ -25,6 +25,7 @@ fn busy() -> Settings {
     (s.tone.on, s.vignette.on) = (true, true);
     s.stains = Stains { on: true, amount: 2.0, size: 40.0, ..s.stains };
     s.gate = Frame { on: true, shape: Shape::Square, ..s.gate };
+    s.glow = Highlights { on: true, size: 8.0, ..s.glow };
     s
 }
 
@@ -32,7 +33,7 @@ fn busy() -> Settings {
 fn off(s: &mut Settings) {
     (s.scratches.on, s.dust.on, s.flicker.on, s.weave.on) = (false, false, false, false);
     (s.stains.on, s.grain.on, s.tone.on, s.vignette.on) = (false, false, false, false);
-    (s.gate.on, s.cadence.on) = (false, false);
+    (s.gate.on, s.cadence.on, s.glow.on) = (false, false, false);
 }
 
 fn frame() -> Rect {
@@ -128,12 +129,13 @@ fn each_control_at_zero_leaves_the_picture_unchanged() {
         f(&mut s);
         s
     };
-    let cases: [(&str, Settings); 11] = [
+    let cases: [(&str, Settings); 12] = [
         ("scratch strength", only(&|s| (s.scratches.on, s.scratches.strength) = (true, 0.0))),
         ("scratch amount", only(&|s| (s.scratches.on, s.scratches.amount) = (true, 0.0))),
         ("dust and hair amounts", only(&|s| (s.dust.on, s.dust.amount, s.dust.hairs) = (true, 0.0, 0.0))),
         ("flicker strength", only(&|s| (s.flicker.on, s.flicker.strength) = (true, 0.0))),
         ("weave amount and rotation", only(&|s| (s.weave.on, s.weave.amount, s.weave.rotation) = (true, 0.0, 0.0))),
+        ("glow strength", only(&|s| (s.glow.on, s.glow.strength) = (true, 0.0))),
         ("grain strength", only(&|s| (s.grain.on, s.grain.strength) = (true, 0.0))),
         ("stain strength", only(&|s| (s.stains.on, s.stains.strength) = (true, 0.0))),
         ("stain amount", only(&|s| (s.stains.on, s.stains.amount) = (true, 0.0))),
@@ -149,11 +151,11 @@ fn each_control_at_zero_leaves_the_picture_unchanged() {
 #[test]
 fn each_group_alone_changes_the_picture() {
     let pic = picture();
-    for group in 0..9 {
+    for group in 0..10 {
         let mut s = busy();
         (s.scratches.on, s.dust.on, s.flicker.on, s.weave.on) = (group == 0, group == 1, group == 2, group == 3);
         (s.grain.on, s.tone.on, s.vignette.on, s.stains.on) = (group == 4, group == 5, group == 6, group == 7);
-        s.gate.on = group == 8;
+        (s.gate.on, s.glow.on) = (group == 8, group == 9);
         let changed = (0..20).any(|t| whole(&pic, f64::from(t), &s) != pic);
         assert!(changed, "group {group}");
     }
@@ -579,6 +581,94 @@ fn held_frames_keep_the_film_speed_at_any_clip_rate() {
             let new = 1 + shown.windows(2).filter(|w| w[0] != w[1]).count();
             let want = 20_000.0 * f64::from(fps) / rate;
             assert!((new as f64 - want).abs() <= 1.0, "{fps} in {rate}: {new} film frames, not {want}");
+        }
+    }
+}
+
+fn glow_only(size: f32, warmth: f32) -> Settings {
+    let mut s = Settings { threads: 2, ..Settings::default() };
+    off(&mut s);
+    s.glow = Highlights { on: true, strength: 1.0, from: 0.7, size, warmth };
+    s
+}
+
+/// A bright square in the middle of a dark picture, in a `w` by `h` frame.
+fn lamp(w: usize, h: usize, half: usize, light: [f32; 4]) -> Vec<[f32; 4]> {
+    let near = |v: usize, middle: usize| (middle - half..middle + half).contains(&v);
+    (0..w * h).map(|i| if near(i % w, w / 2) && near(i / w, h / 2) { light } else { [0.1, 0.1, 0.1, 1.0] }).collect()
+}
+
+#[test]
+fn light_spreads_around_a_lamp_and_fades_with_distance() {
+    let out = whole(&lamp(W, H, 8, [1.0; 4]), 0.0, &glow_only(9.0, 0.0));
+    let at = |x: usize| out[H / 2 * W + x];
+    let (close, further, far) = (at(W / 2 + 12)[0], at(W / 2 + 22)[0], at(W - 1)[0]);
+    assert!(close > further + 0.02 && further > 0.11, "{close} {further}");
+    assert_eq!(far, 0.1, "out of reach");
+    for d in 0..W / 2 {
+        for c in 0..3 {
+            let (l, r) = (at(W / 2 - 1 - d)[c], at(W / 2 + d)[c]);
+            assert!((l - r).abs() < 0.02, "the same on both sides at {d}: {l} {r}");
+        }
+    }
+    assert!(out.iter().flatten().all(|v| (0.0..=1.0).contains(v)), "nothing goes past white");
+}
+
+#[test]
+fn only_bright_parts_glow() {
+    let pic = lamp(W, H, 20, [0.69, 0.69, 0.69, 1.0]);
+    assert_eq!(whole(&pic, 0.0, &glow_only(9.0, 0.5)), pic);
+}
+
+#[test]
+fn warm_glow_is_red_and_cold_glow_has_the_lights_colour() {
+    let near = |light: [f32; 4], warmth: f32| whole(&lamp(W, H, 8, light), 0.0, &glow_only(9.0, warmth))[H / 2 * W + W / 2 + 12];
+    let [r, g, b, _] = near([1.0; 4], 0.0);
+    assert!(r == g && g == b, "{r} {g} {b}");
+    let [r, g, b, _] = near([1.0; 4], 1.0);
+    assert!(r > g && g > b, "{r} {g} {b}");
+    let [r, _, b, _] = near([0.2, 0.3, 1.0, 1.0], 0.0);
+    assert!(b > r, "a blue lamp glows blue: {r} {b}");
+}
+
+#[test]
+fn glow_keeps_to_the_alpha() {
+    let mut pic = lamp(W, H, 8, [1.0; 4]);
+    pic.iter_mut().skip(W / 2).step_by(3).for_each(|px| *px = [0.0; 4]);
+    for (out, px) in whole(&pic, 0.0, &glow_only(9.0, 0.5)).iter().zip(&pic) {
+        assert_eq!(out[3], px[3]);
+        assert!(out[..3].iter().all(|v| *v <= px[3]), "{out:?}");
+    }
+}
+
+#[test]
+fn strange_values_do_not_spread() {
+    let pic = lamp(W, H, 8, [1.0; 4]);
+    let clean = whole(&pic, 0.0, &glow_only(9.0, 0.0));
+    let mut odd = pic;
+    odd[5 * W + 5] = [f32::NAN, f32::NAN, f32::NAN, 1.0];
+    odd[6 * W + 5] = [f32::INFINITY, 0.0, 0.0, 1.0];
+    let out = whole(&odd, 0.0, &glow_only(9.0, 0.0));
+    assert!(out.iter().enumerate().filter(|(i, _)| *i != 5 * W + 5).all(|(_, px)| px.iter().all(|v| !v.is_nan())));
+    assert_eq!(out[H / 2 * W + W / 2 + 12], clean[H / 2 * W + W / 2 + 12]);
+}
+
+#[test]
+fn a_small_preview_glows_as_far() {
+    let (w, h) = (W * 4, H * 4);
+    let run = |n: usize| {
+        let (w, h) = (w / n, h / n);
+        let pic = lamp(w, h, 40 / n, [1.0; 4]);
+        let s = Settings { scale: 1.0 / n as f32, ..glow_only(36.0, 0.0) };
+        let rect = Rect::new(0, 0, w, h);
+        let mut out = vec![[0.0; 4]; w * h];
+        render(Image { pixels: &pic, rect }, &mut out, rect, rect, 0.0, &s);
+        [50, 70, 100].map(|d| out[h / 2 * w + w / 2 + d / n][0])
+    };
+    let full = run(1);
+    for n in [2, 4] {
+        for (a, b) in full.iter().zip(run(n)) {
+            assert!((a - b).abs() < 0.015, "1/{n} size: {full:?} {:?}", run(n));
         }
     }
 }

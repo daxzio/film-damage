@@ -1,16 +1,18 @@
 //! Film Damage. Picture maths only: no plugin code, no files.
 //!
 //! Makes a clean picture look like a worn film print: vertical scratches, dust and hairs, stains,
-//! flicker, gate weave, grain, faded colour, dark corners and the old frame shape. Everything random comes from the seed,
+//! flicker, gate weave, glowing highlights, grain, faded colour, dark corners and the old frame shape. Everything random comes from the seed,
 //! the frame number and the position, so any frame renders the same, in any order, whole or in pieces.
 #![forbid(unsafe_code)]
 
+mod glow;
 mod grain;
 mod light;
 mod marks;
 mod par;
 pub mod rng;
 
+use glow::Glow;
 use grain::Grain;
 use marks::Mark;
 use rng::{Stream, fbm, frame, key};
@@ -96,6 +98,20 @@ pub struct Weave {
     pub speed: f32,
     /// How far the picture turns, in degrees.
     pub rotation: f32,
+}
+
+/// Light that spreads from the bright parts of the picture.
+#[derive(Clone, Debug)]
+pub struct Highlights {
+    pub on: bool,
+    /// 0 to 1.
+    pub strength: f32,
+    /// 0 to 1: only what is brighter than this glows.
+    pub from: f32,
+    /// How far the light spreads, in pixels.
+    pub size: f32,
+    /// 0 to 1: from the light's own colour to red, as light bouncing off the back of the film is.
+    pub warmth: f32,
 }
 
 /// Film grain.
@@ -184,6 +200,7 @@ pub struct Settings {
     pub bursts: Bursts,
     pub flicker: Flicker,
     pub weave: Weave,
+    pub glow: Highlights,
     pub grain: FilmGrain,
     pub tone: Tone,
     pub vignette: Vignette,
@@ -208,8 +225,9 @@ impl Default for Settings {
             bursts: Bursts { strength: 0.4, length: 48.0 },
             flicker: Flicker { on: true, strength: 0.12, speed: 1.0 },
             weave: Weave { on: true, amount: 2.0, speed: 1.0, rotation: 0.05 },
+            // Off at first, as these change how the whole picture looks.
+            glow: Highlights { on: false, strength: 0.4, from: 0.7, size: 30.0, warmth: 0.5 },
             grain: FilmGrain { on: true, strength: 0.15, size: 2.0, colour: 0.3 },
-            // Off at first, as they change how the whole picture is graded.
             tone: Tone { on: false, fade: 0.3, loss: 0.2, tint: Tint::Red, tint_strength: 0.3 },
             vignette: Vignette { on: false, strength: 0.4, size: 0.4, softness: 0.7 },
             // Off at first, as it hides part of the picture.
@@ -261,6 +279,7 @@ pub fn preset(name: &str) -> Option<Settings> {
             s.dust = Dust { amount: 4.0, size: 4.5, hairs: 0.3, hair_length: 100.0, ..s.dust };
             s.flicker.strength = 0.07;
             s.weave = Weave { amount: 1.8, rotation: 0.04, ..s.weave };
+            s.glow = Highlights { on: true, strength: 0.25, size: 25.0, ..s.glow };
             s.grain = FilmGrain { strength: 0.18, size: 2.5, colour: 0.25, ..s.grain };
             s.tone = Tone { on: true, fade: 0.2, loss: 0.15, tint: Tint::Yellow, tint_strength: 0.2 };
             s.vignette = Vignette { on: true, strength: 0.2, ..s.vignette };
@@ -271,6 +290,7 @@ pub fn preset(name: &str) -> Option<Settings> {
             s.dust = Dust { amount: 18.0, size: 4.5, hairs: 0.6, hair_length: 100.0, colour: Colour::Mixed, ..s.dust };
             s.flicker = Flicker { strength: 0.25, speed: 1.5, ..s.flicker };
             s.weave = Weave { amount: 3.0, rotation: 0.1, ..s.weave };
+            s.glow = Highlights { on: true, strength: 0.3, warmth: 0.0, ..s.glow };
             s.grain = FilmGrain { strength: 0.2, size: 2.5, colour: 0.0, ..s.grain };
             s.tone = Tone { on: true, fade: 0.1, loss: 1.0, tint: Tint::Sepia, tint_strength: 0.0 };
             s.vignette = Vignette { on: true, strength: 0.35, ..s.vignette };
@@ -282,6 +302,7 @@ pub fn preset(name: &str) -> Option<Settings> {
             s.dust = Dust { amount: 45.0, size: 6.0, hairs: 2.0, hair_length: 140.0, colour: Colour::Mixed, ..s.dust };
             s.flicker = Flicker { strength: 0.25, speed: 1.5, ..s.flicker };
             s.weave = Weave { amount: 4.5, rotation: 0.15, ..s.weave };
+            s.glow = Highlights { on: true, strength: 0.35, warmth: 0.7, ..s.glow };
             s.grain = FilmGrain { strength: 0.22, size: 2.5, colour: 0.25, ..s.grain };
             s.tone = Tone { on: true, fade: 0.25, loss: 0.15, tint: Tint::Red, tint_strength: 0.75 };
             s.vignette = Vignette { on: true, strength: 0.4, ..s.vignette };
@@ -293,6 +314,7 @@ pub fn preset(name: &str) -> Option<Settings> {
             s.dust = Dust { amount: 30.0, size: 5.0, hairs: 1.2, hair_length: 120.0, colour: Colour::Mixed, ..s.dust };
             s.flicker = Flicker { strength: 0.4, speed: 2.0, ..s.flicker };
             s.weave = Weave { amount: 5.0, rotation: 0.2, ..s.weave };
+            s.glow = Highlights { on: true, strength: 0.5, from: 0.6, size: 40.0, warmth: 0.0 };
             s.grain = FilmGrain { strength: 0.2, size: 2.5, colour: 0.0, ..s.grain };
             s.tone = Tone { on: true, fade: 0.25, loss: 1.0, tint: Tint::Sepia, tint_strength: 0.5 };
             s.vignette = Vignette { on: true, strength: 0.65, size: 0.35, softness: 0.65 };
@@ -305,6 +327,7 @@ pub fn preset(name: &str) -> Option<Settings> {
             s.dust = Dust { amount: 5.0, size: 6.0, hairs: 0.5, hair_length: 150.0, ..s.dust };
             s.flicker = Flicker { strength: 0.15, ..s.flicker };
             s.weave = Weave { amount: 4.0, rotation: 0.1, ..s.weave };
+            s.glow = Highlights { on: true, strength: 0.4, size: 35.0, warmth: 0.6, ..s.glow };
             s.grain = FilmGrain { strength: 0.22, size: 3.0, colour: 0.25, ..s.grain };
             s.tone = Tone { on: true, fade: 0.35, loss: 0.1, tint: Tint::Yellow, tint_strength: 0.5 };
             s.vignette = Vignette { on: true, strength: 0.5, ..s.vignette };
@@ -314,7 +337,7 @@ pub fn preset(name: &str) -> Option<Settings> {
         "none" => {
             (s.scratches.on, s.dust.on, s.flicker.on, s.weave.on) = (false, false, false, false);
             (s.stains.on, s.grain.on, s.tone.on, s.vignette.on) = (false, false, false, false);
-            (s.gate.on, s.cadence.on) = (false, false);
+            (s.gate.on, s.cadence.on, s.glow.on) = (false, false, false);
         }
         "default" => {}
         _ => return None,
@@ -398,9 +421,14 @@ fn gain(s: &Settings, time: f64, f: i64) -> f32 {
     (1.0 + fl.strength * s.amount * (0.5 * slow + 0.5 * jump)).max(0.0)
 }
 
-/// How far the picture can move, in pixels at this size: ask the host for this much more input
-/// on every side.
+/// How far off an output pixel's input can be, in pixels at this size: ask the host for this much
+/// more input on every side.
 pub fn margin(s: &Settings, frame: Rect) -> i32 {
+    weave_margin(s, frame) + glow::margin(s)
+}
+
+/// How far the picture can move.
+fn weave_margin(s: &Settings, frame: Rect) -> i32 {
     let wv = &s.weave;
     if !wv.on || s.amount <= 0.0 {
         return 0;
@@ -456,6 +484,9 @@ pub fn render(input: Image, out: &mut [[f32; 4]], out_rect: Rect, frame: Rect, t
     let tone = light::Tone::new(s);
     let vignette = light::Vignette::new(s, opening);
     let gate = light::Gate::new(s, opening);
+    let moved = weave_margin(s, frame) as f32;
+    let (left, top) = ((out_rect.x - frame.x) as f32, (out_rect.y - frame.y) as f32);
+    let glow = Glow::new(s, &input, frame, [left - moved, top - moved, left + out_rect.w as f32 + moved, top + out_rect.h as f32 + moved]);
     let (cx, cy) = (0.5 * w, 0.5 * h);
     let (sin, cos) = shift.map_or((0.0, 1.0), |sh| sh.turn.sin_cos());
 
@@ -485,8 +516,14 @@ pub fn render(input: Image, out: &mut [[f32; 4]], out_rect: Rect, frame: Rect, t
                 Some(_) => sample(&input, qx - 0.5, qy - 0.5, frame),
             };
         }
-        // In the order it happens: grain in the picture, dyes that fade, dirt and scratches on the
+        // In the order it happens: light spreading in the film, grain in the picture, dyes that fade, dirt and scratches on the
         // film, and last the projector's light and gate.
+        if let Some(glow) = &glow {
+            for (i, px) in line.iter_mut().enumerate() {
+                let [qx, qy] = film(fx0 + i as f32, fy);
+                glow.apply(px, qx, qy);
+            }
+        }
         if let Some(grain) = &grain {
             grain.apply(row, line);
         }

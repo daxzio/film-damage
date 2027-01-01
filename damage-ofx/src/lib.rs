@@ -4,7 +4,7 @@
 //! Images are float RGBA, bottom row first, with rows found through `OfxImagePropRowBytes`, which
 //! may be padded or negative. `damage-core` counts rows from the top, so rows are turned over on
 //! the way in and out. The filter renders in tiles and asks for a little more input than it draws,
-//! as gate weave moves the picture.
+//! as gate weave moves the picture and highlights glow.
 
 #[allow(clippy::missing_safety_doc)]
 mod ffi;
@@ -112,7 +112,7 @@ const fn group(id: &'static CStr, label: &'static CStr) -> Control {
 
 /// Every control, in the order shown. Sizes are in pixels of the full-size picture. Defaults come
 /// from `damage-core`.
-const CONTROLS: [Control; 61] = [
+const CONTROLS: [Control; 67] = [
     Control {
         id: c"preset",
         label: c"Preset",
@@ -162,6 +162,12 @@ const CONTROLS: [Control; 61] = [
     num!(c"weaveAmount", c"Amount", c"How far the picture moves, in pixels", c"weave", 0.0, 30.0, 1.0, weave.amount),
     num!(fixed c"weaveSpeed", c"Speed", c"How fast it drifts; 1 is normal", c"weave", 0.1, 10.0, 1.0, weave.speed),
     num!(c"weaveRotation", c"Rotation", c"How far the picture turns, in degrees", c"weave", 0.0, 2.0, 1.0, weave.rotation),
+    group(c"glow", c"Highlight Glow"),
+    switch!(c"glowOn", c"Highlight Glow", c"Light spreads from the bright parts of the picture, as it does inside film", c"glow", glow.on),
+    num!(c"glowStrength", c"Strength", c"How strong the glow is", c"glow", 0.0, 100.0, 100.0, glow.strength),
+    num!(c"glowFrom", c"Brightness From", c"Only what is brighter than this glows; 100 is white", c"glow", 0.0, 95.0, 100.0, glow.from),
+    num!(c"glowSize", c"Size", c"How far the light spreads, in pixels", c"glow", 3.0, 200.0, 1.0, glow.size),
+    num!(c"glowWarmth", c"Warmth", c"0 glows in the light's own colour, 100 in red", c"glow", 0.0, 100.0, 100.0, glow.warmth),
     group(c"grain", c"Grain"),
     switch!(c"grainOn", c"Grain", c"Film grain, new on every frame; dirt and scratches lie on top of it", c"grain", grain.on),
     num!(c"grainStrength", c"Strength", c"How strong the grain is; it is strongest in the mid greys", c"grain", 0.0, 100.0, 100.0, grain.strength),
@@ -289,7 +295,7 @@ unsafe fn describe(s: &Suites, effect: Effect) -> Status {
         }
         s.set_str(p, c"OfxPropLabel", 0, c"Film Damage");
         s.set_str(p, c"OfxImageEffectPluginPropGrouping", 0, c"Stylize");
-        s.set_str(p, c"OfxPropPluginDescription", 0, c"Makes footage look like a worn film print: scratches, dust and hairs, stains, flicker, gate weave, grain, faded colour, dark corners, and the old frame shape and speed");
+        s.set_str(p, c"OfxPropPluginDescription", 0, c"Makes footage look like a worn film print: scratches, dust and hairs, stains, flicker, gate weave, glowing highlights, grain, faded colour, dark corners, and the old frame shape and speed");
         s.set_str(p, c"OfxImageEffectPropSupportedContexts", 0, c"OfxImageEffectContextFilter");
         s.set_str(p, c"OfxImageEffectPropSupportedPixelDepths", 0, c"OfxBitDepthFloat");
         s.set_str(p, c"OfxImageEffectPluginRenderThreadSafety", 0, c"OfxImageEffectRenderFullySafe");
@@ -432,7 +438,7 @@ unsafe fn settings(s: &Suites, effect: Effect, time: f64, scale: f64) -> Setting
 
 /// Whether these settings leave the picture exactly as it is.
 fn unchanged(s: &Settings) -> bool {
-    s.amount <= 0.0 || !(s.scratches.on || s.dust.on || s.stains.on || s.flicker.on || s.weave.on || s.grain.on || s.tone.on || s.vignette.on || s.gate.on || s.cadence.on)
+    s.amount <= 0.0 || !(s.scratches.on || s.dust.on || s.stains.on || s.flicker.on || s.weave.on || s.glow.on || s.grain.on || s.tone.on || s.vignette.on || s.gate.on || s.cadence.on)
 }
 
 // ---- clips and images ------------------------------------------------------------------------
@@ -559,7 +565,7 @@ unsafe fn changed(s: &Suites, effect: Effect, in_args: Props) -> Status {
     OK
 }
 
-/// Gate weave moves the picture, so each output pixel may need input from a little way off.
+/// Gate weave moves the picture and highlights glow, so each output pixel may need input from a way off.
 unsafe fn regions_of_interest(s: &Suites, effect: Effect, in_args: Props, out_args: Props) -> Status {
     unsafe {
         let Some(time) = s.get_dbl(in_args, c"OfxPropTime", 0) else { return REPLY_DEFAULT };
