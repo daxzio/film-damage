@@ -202,6 +202,8 @@ pub mod fake {
     pub struct Effect {
         clip: Set,
         params: RefCell<HashMap<String, Box<Param>>>,
+        /// The size of its source picture; without one it has no clips.
+        pub picture: Cell<Option<(f64, f64)>>,
     }
 
     impl Effect {
@@ -271,8 +273,15 @@ pub mod fake {
         }
         OK
     }
-    unsafe extern "C" fn no_clip(_: *mut c_void, _: *const c_char, _: *mut *mut c_void, _: *mut Props) -> Status {
-        FAILED
+    /// A clip is its effect.
+    unsafe extern "C" fn clip_handle(effect: *mut c_void, _: *const c_char, out: *mut *mut c_void, _: *mut Props) -> Status {
+        unsafe {
+            if (*effect.cast::<Effect>()).picture.get().is_none() {
+                return FAILED;
+            }
+            *out = effect;
+        }
+        OK
     }
     unsafe extern "C" fn itself(effect: *mut c_void, out: *mut *mut c_void) -> Status {
         unsafe { *out = effect };
@@ -292,8 +301,12 @@ pub mod fake {
     unsafe extern "C" fn release(_: Props) -> Status {
         OK
     }
-    unsafe extern "C" fn no_region(_: Clip, _: c_double, _: *mut RectD) -> Status {
-        FAILED
+    unsafe extern "C" fn region(clip: Clip, _: c_double, out: *mut RectD) -> Status {
+        unsafe {
+            let Some((x2, y2)) = (*clip.cast::<Effect>()).picture.get() else { return FAILED };
+            *out = RectD { x1: 0.0, y1: 0.0, x2, y2 };
+        }
+        OK
     }
     // The suite's functions with any number of arguments, which Rust can't define. These take the
     // arguments where a caller on x86-64 puts them.
@@ -363,11 +376,11 @@ pub mod fake {
                 get_property_set: effect_props,
                 get_param_set: itself,
                 clip_define,
-                clip_get_handle: no_clip,
+                clip_get_handle: clip_handle,
                 clip_get_property_set: itself,
                 clip_get_image: no_image,
                 clip_release_image: release,
-                clip_get_region_of_definition: no_region,
+                clip_get_region_of_definition: region,
                 _abort_and_memory: [null(); 5],
             })))
                 .cast(),

@@ -208,7 +208,8 @@ pub struct Settings {
     pub cadence: Cadence,
     /// Width of a pixel compared with its height.
     pub pixel_aspect: f32,
-    /// Size of this picture compared with the full-size one (half-size preview: 0.5).
+    /// Size of this picture compared with HD, which all sizes are for: [`hd_scale`] of the full-size
+    /// picture, times 0.5 for a half-size preview.
     pub scale: f32,
     pub threads: usize,
 }
@@ -419,6 +420,13 @@ fn gain(s: &Settings, time: f64, f: i64) -> f32 {
     let jump = Stream::new(key(&[k, frame(f)])).signed();
     let slow = fbm(time * f64::from(fl.speed) / 3.0, k);
     (1.0 + fl.strength * s.amount * (0.5 * slow + 0.5 * jump)).max(0.0)
+}
+
+/// How many times larger than HD (1920 x 1080, either way up) a `w` by `h` picture is: how much an HD
+/// frame must grow to cover it. So a picture cropped from HD on one side still counts as HD.
+pub fn hd_scale(w: usize, h: usize, pixel_aspect: f32) -> f32 {
+    let (w, h) = (w as f32 * pixel_aspect, h as f32);
+    (w.max(h) / 1920.0).max(w.min(h) / 1080.0)
 }
 
 /// How far off an output pixel's input can be, in pixels at this size: ask the host for this much

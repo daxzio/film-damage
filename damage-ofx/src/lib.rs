@@ -110,7 +110,7 @@ const fn group(id: &'static CStr, label: &'static CStr) -> Control {
     Control { id, label, hint: c"", group: c"", kind: Kind::Group }
 }
 
-/// Every control, in the order shown. Sizes are in pixels of the full-size picture. Defaults come
+/// Every control, in the order shown. Sizes are in pixels of an HD picture. Defaults come
 /// from `damage-core`.
 const CONTROLS: [Control; 67] = [
     Control {
@@ -125,22 +125,22 @@ const CONTROLS: [Control; 67] = [
     group(c"scratches", c"Scratches"),
     switch!(c"scratchesOn", c"Scratches", c"Thin vertical lines that come and go", c"scratches", scratches.on),
     num!(c"scratchAmount", c"Amount", c"How many are on screen, on average", c"scratches", 0.0, 20.0, 1.0, scratches.amount),
-    num!(c"scratchWidth", c"Width", c"How wide a typical scratch is, in pixels", c"scratches", 0.5, 10.0, 1.0, scratches.width),
+    num!(c"scratchWidth", c"Width", c"How wide a typical scratch is, in pixels of an HD picture", c"scratches", 0.5, 10.0, 1.0, scratches.width),
     num!(c"scratchStrength", c"Strength", c"How strongly a scratch shows", c"scratches", 0.0, 100.0, 100.0, scratches.strength),
     num!(fixed c"scratchLife", c"Life", c"How many frames one lasts, on average", c"scratches", 1.0, 500.0, 1.0, scratches.life),
-    num!(c"scratchDrift", c"Drift", c"How far one wanders sideways over its life, in pixels", c"scratches", 0.0, 200.0, 1.0, scratches.drift),
+    num!(c"scratchDrift", c"Drift", c"How far one wanders sideways over its life, in pixels of an HD picture", c"scratches", 0.0, 200.0, 1.0, scratches.drift),
     colour!(c"scratchColour", c"scratches", scratches.colour),
     group(c"dust", c"Dust and Hairs"),
     switch!(c"dustOn", c"Dust and Hairs", c"Specks that last one frame and hairs that stay a few", c"dust", dust.on),
     num!(c"dustAmount", c"Dust Amount", c"Specks on each frame, on average", c"dust", 0.0, 200.0, 1.0, dust.amount),
-    num!(c"dustSize", c"Dust Size", c"Size of a typical speck, in pixels; a few are much bigger", c"dust", 0.5, 30.0, 1.0, dust.size),
+    num!(c"dustSize", c"Dust Size", c"Size of a typical speck, in pixels of an HD picture; a few are much bigger", c"dust", 0.5, 30.0, 1.0, dust.size),
     num!(c"hairAmount", c"Hair Amount", c"Hairs on screen, on average", c"dust", 0.0, 10.0, 1.0, dust.hairs),
-    num!(c"hairLength", c"Hair Length", c"Length of a typical hair, in pixels", c"dust", 5.0, 500.0, 1.0, dust.hair_length),
+    num!(c"hairLength", c"Hair Length", c"Length of a typical hair, in pixels of an HD picture", c"dust", 5.0, 500.0, 1.0, dust.hair_length),
     colour!(c"dustColour", c"dust", dust.colour),
     group(c"stains", c"Stains"),
     switch!(c"stainsOn", c"Stains", c"Large see-through patches, such as dried water or mildew", c"stains", stains.on),
     num!(c"stainAmount", c"Amount", c"How many are on screen, on average", c"stains", 0.0, 10.0, 1.0, stains.amount),
-    num!(c"stainSize", c"Size", c"Size of a typical stain, in pixels", c"stains", 10.0, 1000.0, 1.0, stains.size),
+    num!(c"stainSize", c"Size", c"Size of a typical stain, in pixels of an HD picture", c"stains", 10.0, 1000.0, 1.0, stains.size),
     num!(c"stainStrength", c"Strength", c"How strongly a stain shows", c"stains", 0.0, 100.0, 100.0, stains.strength),
     num!(fixed c"stainLife", c"Life", c"How many frames one lasts, on average", c"stains", 1.0, 100.0, 1.0, stains.life),
     Control {
@@ -159,19 +159,19 @@ const CONTROLS: [Control; 67] = [
     num!(fixed c"flickerSpeed", c"Speed", c"How fast the slow swings are; 1 is normal", c"flicker", 0.1, 10.0, 1.0, flicker.speed),
     group(c"weave", c"Gate Weave"),
     switch!(c"weaveOn", c"Gate Weave", c"The picture drifts as if the film sat loose in the gate", c"weave", weave.on),
-    num!(c"weaveAmount", c"Amount", c"How far the picture moves, in pixels", c"weave", 0.0, 30.0, 1.0, weave.amount),
+    num!(c"weaveAmount", c"Amount", c"How far the picture moves, in pixels of an HD picture", c"weave", 0.0, 30.0, 1.0, weave.amount),
     num!(fixed c"weaveSpeed", c"Speed", c"How fast it drifts; 1 is normal", c"weave", 0.1, 10.0, 1.0, weave.speed),
     num!(c"weaveRotation", c"Rotation", c"How far the picture turns, in degrees", c"weave", 0.0, 2.0, 1.0, weave.rotation),
     group(c"glow", c"Highlight Glow"),
     switch!(c"glowOn", c"Highlight Glow", c"Light spreads from the bright parts of the picture, as it does inside film", c"glow", glow.on),
     num!(c"glowStrength", c"Strength", c"How strong the glow is", c"glow", 0.0, 100.0, 100.0, glow.strength),
     num!(c"glowFrom", c"Brightness From", c"Only what is brighter than this glows; 100 is white", c"glow", 0.0, 95.0, 100.0, glow.from),
-    num!(c"glowSize", c"Size", c"How far the light spreads, in pixels", c"glow", 3.0, 200.0, 1.0, glow.size),
+    num!(c"glowSize", c"Size", c"How far the light spreads, in pixels of an HD picture", c"glow", 3.0, 200.0, 1.0, glow.size),
     num!(c"glowWarmth", c"Warmth", c"0 glows in the light's own colour, 100 in red", c"glow", 0.0, 100.0, 100.0, glow.warmth),
     group(c"grain", c"Grain"),
     switch!(c"grainOn", c"Grain", c"Film grain, new on every frame; dirt and scratches lie on top of it", c"grain", grain.on),
     num!(c"grainStrength", c"Strength", c"How strong the grain is; it is strongest in the mid greys", c"grain", 0.0, 100.0, 100.0, grain.strength),
-    num!(c"grainSize", c"Size", c"Size of a grain, in pixels", c"grain", 1.0, 10.0, 1.0, grain.size),
+    num!(c"grainSize", c"Size", c"Size of a grain, in pixels of an HD picture", c"grain", 1.0, 10.0, 1.0, grain.size),
     num!(c"grainColour", c"Colour", c"0 is grey grain, 100 a different grain in red, green and blue", c"grain", 0.0, 100.0, 100.0, grain.colour),
     group(c"tone", c"Faded Colour"),
     switch!(c"toneOn", c"Faded Colour", c"Colour that has faded with age", c"tone", tone.on),
@@ -397,7 +397,7 @@ unsafe fn param(s: &Suites, effect: Effect, name: &CStr) -> Option<Param> {
     }
 }
 
-/// The settings at `time`, for a picture `scale` times the full size. A control the host can't
+/// The settings at `time`, for a picture `scale` times the size of HD. A control the host can't
 /// give keeps its default.
 unsafe fn settings(s: &Suites, effect: Effect, time: f64, scale: f64) -> Settings {
     let mut set = Settings { scale: scale as f32, ..Settings::default() };
@@ -471,6 +471,12 @@ unsafe fn frame_bounds(s: &Suites, clip: Clip, time: f64, scale: [f64; 2], aspec
     };
     let b = [px(r.x1, scale[0] / aspect)?, px(r.y1, scale[1])?, px(r.x2, scale[0] / aspect)?, px(r.y2, scale[1])?];
     (b[0] < b[2] && b[1] < b[3]).then_some(b)
+}
+
+/// The full-size source compared with HD, which the sizes of the controls are for.
+unsafe fn hd_scale(s: &Suites, clip: Clip, time: f64, aspect: f64) -> f32 {
+    let full = unsafe { frame_bounds(s, clip, time, [1.0, 1.0], aspect) };
+    full.map_or(1.0, |b| damage_core::hd_scale((b[2] - b[0]) as usize, (b[3] - b[1]) as usize, aspect as f32))
 }
 
 /// A float RGBA image from the host, given back when dropped.
@@ -573,8 +579,8 @@ unsafe fn regions_of_interest(s: &Suites, effect: Effect, in_args: Props, out_ar
         let [Some(x1), Some(y1), Some(x2), Some(y2)] = r else { return REPLY_DEFAULT };
         let Some(source) = clip(s, effect, c"Source") else { return REPLY_DEFAULT };
         // Worked out at full size, in canonical coordinates.
-        let set = settings(s, effect, time, 1.0);
         let aspect = pixel_aspect(s, source);
+        let set = settings(s, effect, time, f64::from(hd_scale(s, source, time, aspect)));
         let Some(b) = frame_bounds(s, source, time, [1.0, 1.0], aspect) else { return REPLY_DEFAULT };
         let m = f64::from(damage_core::margin(&set, Rect::new(0, 0, (b[2] - b[0]) as usize, (b[3] - b[1]) as usize)));
         if m <= 0.0 {
@@ -639,7 +645,8 @@ unsafe fn render(s: &Suites, effect: Effect, in_args: Props) -> Option<Status> {
         let sx = s.get_dbl(in_args, c"OfxImageEffectPropRenderScale", 0).filter(|v| *v > 0.0).unwrap_or(1.0);
         let sy = s.get_dbl(in_args, c"OfxImageEffectPropRenderScale", 1).filter(|v| *v > 0.0).unwrap_or(sx);
         let source = clip(s, effect, c"Source")?;
-        let mut set = settings(s, effect, time, sx);
+        let aspect = pixel_aspect(s, source);
+        let mut set = settings(s, effect, time, sx * f64::from(hd_scale(s, source, time, aspect)));
         let (damage_time, picture_time) = held(s, effect, &set, time);
         // Not every host has other frames everywhere (FilmCraft has none on adjustment layers):
         // then the picture moves on as usual.
@@ -655,7 +662,6 @@ unsafe fn render(s: &Suites, effect: Effect, in_args: Props) -> Option<Status> {
         if win[0] >= win[2] || win[1] >= win[3] {
             return Some(OK);
         }
-        let aspect = pixel_aspect(s, source);
         let frame = frame_bounds(s, source, picture_time, [sx, sy], aspect).unwrap_or(src.bounds);
 
         // damage-core counts rows down from the top of the frame.
@@ -788,6 +794,26 @@ mod tests {
         effect.set("cadenceOn", 1.0);
         assert_eq!(ask(5.0), (OK, Some(4.0)));
         assert_eq!(ask(4.0), (REPLY_DEFAULT, None));
+    }
+
+    #[test]
+    fn asks_for_more_around_a_bigger_picture() {
+        let effect = described();
+        effect.set("weaveAmount", 20.0);
+        let extra = |w: f64, h: f64| {
+            effect.picture.set(Some((w, h)));
+            let (args, out) = (fake::Set::default(), fake::Set::default());
+            args.put_double("OfxPropTime", 0.0);
+            args.put_double("OfxImageEffectPropRegionOfInterest", 0.0);
+            assert_eq!(act(c"OfxImageEffectActionGetRegionsOfInterest", &effect, &args, &out), OK);
+            // Of the four edges, the fake host keeps the last one set.
+            out.double("OfxImageClipPropRoI_Source").unwrap()
+        };
+        let hd = extra(1920.0, 1080.0);
+        assert!(hd > 20.0);
+        // Apart from 2 spare pixels and rounding.
+        assert!((extra(3840.0, 2160.0) - 2.0 - 2.0 * (hd - 2.0)).abs() <= 2.0);
+        assert!((extra(960.0, 540.0) - 2.0 - 0.5 * (hd - 2.0)).abs() <= 1.0);
     }
 
     #[test]

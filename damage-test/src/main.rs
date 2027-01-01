@@ -2,7 +2,7 @@
 //!
 //! The input is one PNG, or a folder of PNGs played in name order (and looped).
 //! Settings come after the other arguments as `name=value`; see `set` for the names.
-use damage_core::{Colour, Image, Rect, Settings, Shape, Tint, held, margin, preset, render};
+use damage_core::{Colour, Image, Rect, Settings, Shape, Tint, held, hd_scale, margin, preset, render};
 use std::{error::Error, fs::File, io::BufWriter, path::Path};
 
 type Res<T> = Result<T, Box<dyn Error>>;
@@ -211,8 +211,11 @@ fn damaged(pics: &[Pic], f: usize, s: &Settings) -> (Vec<[f32; 4]>, usize, usize
 }
 
 fn load(input: &str, args: &[String]) -> Res<(Vec<Pic>, Settings)> {
-    let (s, n) = settings(args)?;
-    let pics = inputs(Path::new(input))?.iter().map(|p| shrink(p, n)).collect();
+    let (mut s, n) = settings(args)?;
+    let pics = inputs(Path::new(input))?;
+    // as the plug-in does
+    s.scale *= pics.first().map_or(1.0, |p| hd_scale(p.w, p.h, 1.0));
+    let pics = pics.iter().map(|p| shrink(p, n)).collect();
     Ok((pics, s))
 }
 

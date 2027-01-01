@@ -30,7 +30,7 @@ back to "Choose a preset", so the same one can be picked again. They are the pre
 
 Run `damage-test` with no arguments for every setting name. Presets: `light`, `default`, `old`, `35mm`, `16mm`,
 `newsreel`, `silent`, `grindhouse`, `super8`, `none`.
-Sizes are in pixels of the full-size picture (made for HD), and `shrink=2` renders at half size, as a host's
-preview does.
+Sizes are in pixels of an HD picture (1920 x 1080, either way up) and grow or shrink with the picture, so a
+preset looks the same in 4K. `shrink=2` renders at half size, as a host's preview does.
 
 The test clip comes from YouTube and is for private testing only.

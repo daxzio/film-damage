@@ -185,6 +185,26 @@ fn half_size_puts_the_same_marks_in_the_same_places() {
 }
 
 #[test]
+fn sizes_are_for_hd_either_way_up_or_cropped() {
+    for (w, h, aspect, want) in [
+        (1920, 1080, 1.0, 1.0),
+        (1080, 1920, 1.0, 1.0),
+        (1440, 1080, 1.0, 1.0),
+        (1080, 1080, 1.0, 1.0),
+        (1920, 800, 1.0, 1.0),
+        // HDV: stored narrow, shown as HD.
+        (1440, 1080, 4.0 / 3.0, 1.0),
+        (3840, 2160, 1.0, 2.0),
+        (3840, 1600, 1.0, 2.0),
+        (4096, 2160, 1.0, 4096.0 / 1920.0),
+        (960, 540, 1.0, 0.5),
+    ] {
+        let got = hd_scale(w, h, aspect);
+        assert!((got - want).abs() < 1e-5, "{w}x{h}, pixels {aspect}: {got}");
+    }
+}
+
+#[test]
 fn fractional_times_stay_on_their_frame() {
     assert_eq!(frame_number(4.0), 4);
     assert_eq!(frame_number(4.5), 4);
